@@ -104,7 +104,8 @@ HOOKS = [
 # uses for the player's own flag in lvl_flag and in the legend); when it is
 # attached in lvl_mission, its matrix turns it into a bar along the piece and its
 # colour transform makes it solid purple. SEGMAX bars are always handed out (unused
-# ones sit at the player with a zero matrix), so the route can change while the
+# ones sit at the player, small and with alpha 0: a zero matrix is suspected in the
+# #205 freeze), so the route can change while the
 # map is open: the map only tells the game about its flag when it closes. A placed
 # flag pulses (the script's pulse sets its _xscale every frame through the clip
 # set-property call); on that call the route is solved again to the flag's spot
@@ -1377,8 +1378,7 @@ pb_out:
 pm_none:
 {li("t0", ST)}
   lw t1,{F_PK}(t0)
-  lw t2,{F_PN}(t0)
-  sltu t3,t1,t2              ; only the route's own pieces (110 always froze the map, #205)
+  sltiu t3,t1,{SEGMAX}        ; spare bars too, so a flag placed on this open has bars (#206)
   beq t3,zero,pn_undef
   addiu t2,t1,1
   sw t2,{F_PK}(t0)
@@ -1527,12 +1527,19 @@ pm_bar:
   sltu t0,a1,t0
   bne t0,zero,pr_piece
   nop
-  sw zero,12(a0)
+  ; no piece: a small square with no colour at all (alpha 0), never a zero matrix (#206)
+  sw zero,36(a0)
+  sw zero,52(a0)
+{lif("$f7", 0.1, "t0")}
+  swc1 $f7,12(a0)
   sw zero,16(a0)
   sw zero,20(a0)
   jr ra
-  sw zero,24(a0)
+  swc1 $f7,24(a0)
 pr_piece:
+  lui t0,hi(pm_mul)
+  lw t0,lo(pm_mul)(t0)
+  sw t0,36(a0)               ; alpha back on
   sll t5,a1,5
 {li("t0", SEG)}
   addu t5,t5,t0
@@ -2133,7 +2140,7 @@ def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
         e.hooks[0x582FE0] = lambda em: got.append(None)
         e.call(labels["pm_none"], ())
         if got[0] is None:
-            assert k == n, "bars handed out: %d" % k
+            assert k == SEGMAX, "bars handed out: %d" % k
             break
         t, x, z = got[0]
         assert t == TYPE_ROUTE
@@ -2145,7 +2152,8 @@ def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
     def segs():
         return [[f(SEG + 32 * k + 4 * j) for j in range(5)] for k in range(e.rd(ST + F_PN, 4))]
     bars = matrices()
-    shown = sum(1 for m in bars if any(m[:4]))
+    shown = sum(1 for m in bars if m[6])
+    assert all(abs(m[0] * m[3] - m[1] * m[2]) > 1e-6 for m in bars), "a zero matrix (#206)"
     print("bars", len(clips), "shown", shown)
     assert shown == n
     m = bars[0]
@@ -2157,7 +2165,7 @@ def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
         attach(fclip, flagp, fx * S + OX, fz * S + OZ, 0)
         e.wr(fclip + 8, 4, base + 0xC0)
         assert e.rd(ST + F_FLAG, 4) == fclip
-        assert not any(any(m[:4]) for m in matrices()), "a new flag hides the old route"
+        assert not any(m[6] for m in matrices()), "a new flag hides the old route"
         # a set of another property, then of another clip's _xscale: nothing happens
         e.wr(sp - 64, 4, base + 0x400)
         e.r[4], e.r[5] = fclip, sp - 64
@@ -2174,7 +2182,8 @@ def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
         assert (e.r[4], e.r[5], e.r[6] & 0xffffffff, e.r[7]) == (fclip, sp - 64, 0x77, 0x99), "pm_set must keep a0-a3"
         n2 = e.rd(ST + F_PN, 4)
         bars = matrices()
-        shown = sum(1 for m in bars if any(m[:4]))
+        shown = sum(1 for m in bars if m[6])
+        assert all(abs(m[0] * m[3] - m[1] * m[2]) > 1e-6 for m in bars), "a zero matrix (#206)"
         print("flag", flag, "pieces", n2, "shown", shown)
         assert n2 > 0 and shown == n2
         sg = segs()
@@ -2192,7 +2201,7 @@ def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
         e.r[4], e.r[5] = 0x5555, fclip
         e.call(labels["pm_remove"], ())
         assert e.r[5] == fclip and e.r[4] == 0x5555
-        assert not any(any(m[:4]) for m in matrices()), "removing the flag hides the route"
+        assert not any(m[6] for m in matrices()), "removing the flag hides the route"
         assert e.rd(ST + F_FLAG, 4) == 0
         print(" flag removed: bars hidden")
         e.wr(ST + F_PN, 4, n2)
