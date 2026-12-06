@@ -38,6 +38,11 @@ def assemble(base, src):
     def r(t):
         return REG[t.strip()]
 
+    def f(t):
+        t = t.strip()
+        assert t.startswith("$f"), t
+        return int(t[2:])
+
     for s in lines:
         if s.endswith(":"):
             continue
@@ -56,8 +61,8 @@ def assemble(base, src):
 
         if op == "nop":
             w = 0
-        elif op in ("addiu", "slti", "sltiu", "andi", "ori", "daddiu"):
-            code = {"addiu": 9, "slti": 10, "sltiu": 11, "andi": 12, "ori": 13, "daddiu": 0x19}[op]
+        elif op in ("addiu", "slti", "sltiu", "andi", "ori", "xori", "daddiu"):
+            code = {"addiu": 9, "slti": 10, "sltiu": 11, "andi": 12, "ori": 13, "xori": 14, "daddiu": 0x19}[op]
             w = (code << 26) | (r(args[1]) << 21) | (r(args[0]) << 16) | (val(args[2]) & 0xffff)
         elif op == "lui":
             w = (0x0f << 26) | (r(args[0]) << 16) | (val(args[1]) & 0xffff)
@@ -82,6 +87,8 @@ def assemble(base, src):
             w = (r(args[0]) << 11) | 0x10
         elif op == "jr":
             w = (r(args[0]) << 21) | 8
+        elif op == "jalr":            # jalr rd,rs
+            w = (r(args[1]) << 21) | (r(args[0]) << 11) | 9
         elif op in ("beq", "bne"):
             code = 4 if op == "beq" else 5
             w = (code << 26) | (r(args[0]) << 21) | (r(args[1]) << 16) | br(args[2])
@@ -105,8 +112,25 @@ def assemble(base, src):
         elif op in ("lwc1", "swc1"):
             code = 0x31 if op == "lwc1" else 0x39
             imm, base_r = mem(args[1])
-            ft = int(args[0].lstrip("$f"))
+            ft = f(args[0])
             w = (code << 26) | (base_r << 21) | (ft << 16) | imm
+        elif op in ("add.s", "sub.s", "mul.s", "div.s"):
+            fn = {"add.s": 0, "sub.s": 1, "mul.s": 2, "div.s": 3}[op]
+            w = (0x11 << 26) | (0x10 << 21) | (f(args[2]) << 16) | (f(args[1]) << 11) | (f(args[0]) << 6) | fn
+        elif op == "sqrt.s":          # the EE reads the source from ft; it is put in fs as well
+            w = (0x11 << 26) | (0x10 << 21) | (f(args[1]) << 16) | (f(args[1]) << 11) | (f(args[0]) << 6) | 4
+        elif op in ("abs.s", "mov.s", "neg.s", "cvt.w.s"):
+            fn = {"abs.s": 5, "mov.s": 6, "neg.s": 7, "cvt.w.s": 0x24}[op]
+            w = (0x11 << 26) | (0x10 << 21) | (f(args[1]) << 11) | (f(args[0]) << 6) | fn
+        elif op == "cvt.s.w":
+            w = (0x11 << 26) | (0x14 << 21) | (f(args[1]) << 11) | (f(args[0]) << 6) | 0x20
+        elif op in ("c.eq.s", "c.lt.s", "c.le.s"):
+            fn = {"c.eq.s": 0x32, "c.lt.s": 0x34, "c.le.s": 0x36}[op]
+            w = (0x11 << 26) | (0x10 << 21) | (f(args[1]) << 16) | (f(args[0]) << 11) | fn
+        elif op in ("bc1f", "bc1t"):
+            w = (0x11 << 26) | (8 << 21) | ((1 if op == "bc1t" else 0) << 16) | br(args[0])
+        elif op in ("mtc1", "mfc1"):
+            w = (0x11 << 26) | ((4 if op == "mtc1" else 0) << 21) | (r(args[0]) << 16) | (f(args[1]) << 11)
         elif op == ".word":
             w = val(args[0]) & 0xffffffff
         else:

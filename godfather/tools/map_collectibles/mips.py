@@ -50,11 +50,35 @@ def dis(w, pc):
     if op in MEM_OPS:
         rn = ("$f%d" % rt) if op in (0x31, 0x39) else R[rt]
         return "%s %s,%d(%s)" % (MEM_OPS[op], rn, s16(imm), R[rs])
-    if op == 0x11: return "cop1 %08x" % w
+    if op == 0x11: return cop1(w, pc)
     if op == 0x10: return "cop0 %08x" % w
     if op == 0x12: return "cop2 %08x" % w
     if op == 0x1c: return "mmi %08x" % w
     return "op%02x %08x" % (op, w)
+
+COP1_S = {0: "add.s", 1: "sub.s", 2: "mul.s", 3: "div.s", 4: "sqrt.s", 5: "abs.s", 6: "mov.s", 7: "neg.s",
+          0x16: "rsqrt.s", 0x18: "adda.s", 0x19: "suba.s", 0x1a: "mula.s", 0x1c: "madd.s", 0x1d: "msub.s",
+          0x1e: "madda.s", 0x1f: "msuba.s", 0x24: "cvt.w.s", 0x28: "max.s", 0x29: "min.s",
+          0x30: "c.f.s", 0x32: "c.eq.s", 0x34: "c.lt.s", 0x36: "c.le.s"}
+
+def cop1(w, pc):
+    rs = (w >> 21) & 31; rt = (w >> 16) & 31; fs = (w >> 11) & 31; fd = (w >> 6) & 31; fn = w & 63
+    if rs == 0: return "mfc1 %s,$f%d" % (R[rt], fs)
+    if rs == 4: return "mtc1 %s,$f%d" % (R[rt], fs)
+    if rs == 2: return "cfc1 %s,$%d" % (R[rt], fs)
+    if rs == 6: return "ctc1 %s,$%d" % (R[rt], fs)
+    if rs == 8:
+        n = ["bc1f", "bc1t", "bc1fl", "bc1tl"][rt & 3]
+        return "%s 0x%x" % (n, pc + 4 + (s16(w & 0xffff) << 2))
+    if rs == 0x14 and fn == 0x20: return "cvt.s.w $f%d,$f%d" % (fd, fs)
+    if rs == 0x10 and fn in COP1_S:
+        n = COP1_S[fn]
+        if fn >= 0x30: return "%s $f%d,$f%d" % (n, fs, rt)
+        if fn in (4, 0x16): return "%s $f%d,$f%d,$f%d" % (n, fd, fs, rt)
+        if fn in (5, 6, 7, 0x24): return "%s $f%d,$f%d" % (n, fd, fs)
+        if fn in (0x18, 0x19, 0x1a, 0x1e, 0x1f): return "%s $f%d,$f%d" % (n, fs, rt)
+        return "%s $f%d,$f%d,$f%d" % (n, fd, fs, rt)
+    return "cop1 %08x" % w
 
 def word(d, a):
     return struct.unpack_from("<I", d, a)[0]

@@ -5,6 +5,23 @@ M64 = (1 << 64) - 1
 SENT = 0x0DEAD000
 
 
+FMAX = struct.unpack("<f", struct.pack("<I", 0x7F7FFFFF))[0]
+
+
+def fb(bits):
+    if bits & 0x7F800000 == 0:          # denormals read as zero on the EE
+        return -0.0 if bits >> 31 else 0.0
+    return struct.unpack("<f", struct.pack("<I", bits & 0xFFFFFFFF))[0]
+
+
+def bf(v):
+    if v != v:
+        v = FMAX
+    v = max(-FMAX, min(FMAX, v))
+    b = struct.unpack("<I", struct.pack("<f", v))[0]
+    return b & 0x80000000 if b & 0x7F800000 == 0 else b
+
+
 def sx(v, bits):
     v &= (1 << bits) - 1
     return v - (1 << bits) if v >> (bits - 1) else v
@@ -17,8 +34,11 @@ class Emu:
         self.r = [0] * 32
         self.hi = self.lo = self.hi1 = self.lo1 = 0
         self.f = [0] * 32
+        self.fcc = False
+        self.acc = 0.0
         self.steps = 0
         self.trace_calls = False
+        self.hooks = {}          # address -> python function(emu); returns to ra
 
     # ---- memory
     def _loc(self, a):
@@ -58,6 +78,11 @@ class Emu:
         while True:
             if pc == SENT:
                 return
+            if pc in self.hooks:
+                self.hooks[pc](self)
+                pc = self.r[31] & 0xFFFFFFFF
+                npc = pc + 4
+                continue
             self.steps += 1
             if self.steps > max_steps:
                 raise RuntimeError("step limit at %x" % pc)
@@ -189,6 +214,8 @@ class Emu:
                     self.hi1 = sx(a - q * b, 32) & M64
             else: raise NotImplementedError("mmi %x at %x" % (fn, pc))
             return None
+        if op == 0x11:
+            return self.cop1(w, pc, npc)
         ea = (R[rs] + simm) & 0xFFFFFFFF
         if op == 0x20: self.s(rt, sx(self.rd(ea, 1), 8)); return None
         if op == 0x21: self.s(rt, sx(self.rd(ea, 2), 16)); return None
@@ -205,6 +232,68 @@ class Emu:
         if op == 0x1F: self.wr(ea & ~15, 16, R[rt]); return None      # sq
         if op == 0x31: self.f[rt] = self.rd(ea, 4); return None        # lwc1
         if op == 0x39: self.wr(ea, 4, self.f[rt]); return None         # swc1
+        if op in (0x1A, 0x1B, 0x2C, 0x2D):                             # ldl, ldr, sdl, sdr
+            al, k = ea & ~7, ea & 7
+            mem = self.rd(al, 8)
+            v = R[rt]
+            if op == 0x1B:
+                sh = 8 * k
+                self.s(rt, (v & ~(M64 >> sh) & M64) | (mem >> sh))
+            elif op == 0x1A:
+                sh = 8 * (7 - k)
+                self.s(rt, (v & ((1 << sh) - 1)) | ((mem << sh) & M64))
+            elif op == 0x2D:
+                sh = 8 * k
+                self.wr(al, 8, (mem & ~((M64 << sh) & M64)) | ((v << sh) & M64))
+            else:
+                sh = 8 * (7 - k)
+                self.wr(al, 8, (mem & ~(M64 >> sh) & M64) | (v >> sh))
+            return None
         if op == 0x2F: return None                                     # cache
         if op == 0x33: return None                                     # pref
         raise NotImplementedError("op %x at %x (%08x)" % (op, pc, w))
+
+    def cop1(self, w, pc, npc):
+        rs = (w >> 21) & 31
+        rt = (w >> 16) & 31
+        fs = (w >> 11) & 31
+        fd = (w >> 6) & 31
+        fn = w & 63
+        F = self.f
+        if rs == 0: self.s32(rt, F[fs]); return None
+        if rs == 4: F[fs] = self.r[rt] & 0xFFFFFFFF; return None
+        if rs == 2: self.s(rt, 0); return None          # cfc1
+        if rs == 6: return None                          # ctc1
+        if rs == 8:
+            cond = self.fcc if rt & 1 else not self.fcc
+            if cond: return ("br", npc + (sx(w & 0xFFFF, 16) << 2))
+            if rt & 2: return ("likely_skip",)
+            return None
+        if rs == 0x14 and fn == 0x20:
+            F[fd] = bf(float(sx(F[fs], 32))); return None
+        if rs != 0x10:
+            raise NotImplementedError("cop1 %08x at %x" % (w, pc))
+        a, b = fb(F[fs]), fb(F[rt])
+        if fn == 0: F[fd] = bf(a + b)
+        elif fn == 1: F[fd] = bf(a - b)
+        elif fn == 2: F[fd] = bf(a * b)
+        elif fn == 3: F[fd] = bf(a / b) if b else (bf(FMAX) ^ ((F[fs] ^ F[rt]) & 0x80000000))
+        elif fn == 4: F[fd] = bf(abs(b) ** 0.5)
+        elif fn == 5: F[fd] = F[fs] & 0x7FFFFFFF
+        elif fn == 6: F[fd] = F[fs]
+        elif fn == 7: F[fd] = F[fs] ^ 0x80000000
+        elif fn == 0x24: F[fd] = sx(int(a), 32) & 0xFFFFFFFF if abs(a) < 2 ** 31 else (0x7FFFFFFF if a > 0 else 0x80000000)
+        elif fn == 0x16: F[fd] = bf(a / (abs(b) ** 0.5)) if b else bf(FMAX)   # rsqrt.s
+        elif fn == 0x18: self.acc = fb(bf(a + b))                              # adda.s
+        elif fn == 0x1A: self.acc = fb(bf(a * b))                              # mula.s
+        elif fn == 0x1C: F[fd] = bf(self.acc + a * b)                          # madd.s
+        elif fn == 0x1D: F[fd] = bf(self.acc - a * b)                          # msub.s
+        elif fn == 0x1E: self.acc = fb(bf(self.acc + a * b))                   # madda.s
+        elif fn == 0x1F: self.acc = fb(bf(self.acc - a * b))                   # msuba.s
+        elif fn == 0x28: F[fd] = bf(max(a, b))
+        elif fn == 0x29: F[fd] = bf(min(a, b))
+        elif fn == 0x32: self.fcc = a == b
+        elif fn == 0x34: self.fcc = a < b
+        elif fn == 0x36: self.fcc = a <= b
+        else: raise NotImplementedError("cop1 %08x at %x" % (w, pc))
+        return None
