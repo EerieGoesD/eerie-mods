@@ -51,6 +51,11 @@ DOTS = ST + 0x400        # route points: x, z, y, pad
 SCR = ST + 0x800         # per minimap entry (128): screen x, y, pushed to the rim, seen this frame
 CL = ST + 0x600          # per minimap entry: 1 = the minimap pushed it to the rim
 VB = ST + 0x700          # 4 vertices of 32 bytes for one line piece
+PL = NODES + 48 * MAXN   # runtime only: pause map route points, 16 bytes a point
+PLMAX = 512
+SEG = PL + 16 * PLMAX    # runtime only: pause map pieces, 32 bytes: mid x, mid z, dir x, dir z, length
+SEGMAX = 110
+BARS = SEG + 32 * SEGMAX # runtime only: the bar clips attached this map pass (SEGMAX pointers)
 
 NM = 32                  # route points handed to the minimap
 SPACING = 12.0           # most distance between two route points
@@ -61,6 +66,11 @@ DEF_SIZE = 60
 F_BLOB, F_N, F_MX, F_MZ, F_MSET, F_SOLVE, F_DIR, F_VALID = 0, 4, 8, 12, 16, 20, 24, 28
 F_SU, F_SV, F_MPX, F_MPY, F_MPZ = 32, 36, 40, 44, 48
 F_MGR, F_NSLOTS, F_LAST, F_HAVE, F_TZ, F_TW = 56, 60, 64, 68, 72, 76
+F_PK, F_PN = 80, 84      # pause map: pieces handed out, pieces built
+F_FLAG, F_BARN, F_LASTD = 88, 92, 96            # flag clip, bars attached, last bar depth
+F_S, F_OX, F_OZ = 100, 104, 108                 # this map's world -> map scale and offsets
+F_FX, F_FZ, F_FOK = 112, 116, 120               # flag spot the route was last made for
+F_PPX, F_PPZ = 124, 128                         # player spot: where unused bars are put
 
 # node fields
 N_X, N_Y, N_Z, N_DIST, N_LEN, N_NB, N_NEXT = 0, 4, 8, 12, 16, 32, 40
@@ -78,7 +88,38 @@ HOOKS = [
     (0x3AF94C, 0xC460001C, "clamp_a"),       # minimap draw: marker outside the circle
     (0x3AFA18, 0x46160001, "clamp_b"),       # minimap draw: marker outside the square
     (0x3AFE00, 0x0040F809, "draw_hook"),     # minimap draw: jalr to the draw call
+    (0x2CE05C, 0x0040802D, "pm_idx"),        # GetHudMarker(i): daddu s0,v0,zero (s0 = i)
+    (0x2CE0A4, 0x0C160BF8, "pm_none"),       # GetHudMarker: jal 0x582FE0 (undefined), no marker
+    (0x2CE114, 0x0C160BF8, "pm_none"),       # GetHudMarker: jal 0x582FE0 (undefined), not a mission marker
+    (0x44D95C, 0x0C1125A2, "pm_attach"),     # attachMovie: jal 0x449688 right after the clip is placed
+    (0x451BD8, 0x0C113BE8, "pm_set"),        # clip set-property (vtable slot 9): jal 0x44EFA0
+    (0x44DD04, 0x0C115F94, "pm_remove"),     # removeMovieClip: jal 0x457E50 (a1 = the clip)
 ]
+# Pause map (maps.swf). The script asks GetHudMarker(i) for i < 128 and attaches
+# "blip_" + type into map_frame.map_data.lvl_mission at x = getPosX(posX), y =
+# getPosY(posZ), scaled by blipScale (50 small map, 120 zoomed). getPosX:
+# small map (x * MACRO_SCALE + MACRO_OFFSET_X) * 84 / 100, zoomed x * MICRO_SCALE +
+# MICRO_OFFSET_X (the script's own constants). Each route piece is handed out as
+# a type 10 marker (blip_10: the red square with the black X, which the game only
+# uses for the player's own flag in lvl_flag and in the legend); when it is
+# attached in lvl_mission, its matrix turns it into a bar along the piece and its
+# colour transform makes it solid purple. SEGMAX bars are always handed out (unused
+# ones sit at the player with a zero matrix), so the route can change while the
+# map is open: the map only tells the game about its flag when it closes. A placed
+# flag pulses (the script's pulse sets its _xscale every frame through the clip
+# set-property call); on that call the route is solved again to the flag's spot
+# and every bar is rewritten. Removing the flag (removeMovieClip) hides the bars.
+# Clip colour transform: +36 multiply, +52 add, 4 floats each in the order
+# alpha, red, green, blue.
+TYPE_ROUTE = 10
+MACRO_S, MACRO_OX, MACRO_OZ, MACRO_FLASH = 0.08347000181674957, 317.3955993652344, 260.19891357421875, 0.84
+MICRO_S, MICRO_OX, MICRO_OZ = 0.3391999900341034, 1241.48095703125, 995.125
+CLIP_VT = 0x5B9DD0       # vtable of a placed clip
+PM_WIDTH = 4.0           # bar width, map units (about screen pixels)
+PM_MUL = (1.0, 0.0, 0.0, 0.0)                   # A, R, G, B: keep alpha, drop the clip's colour
+PM_ADD = (0.0, 180 / 255.0, 40 / 255.0, 1.0)   # A, R, G, B added: the minimap line's purple
+AREA_END = 0x0BD000      # end of the runtime area
+PM_TOL = 1.5             # a corner closer than this to the straight line is dropped
 # a solid white texel of hud001 (inside the minimap's white disc, texel 56, 61), UV x 4096
 U_SOLID, V_SOLID = 904, 984
 COLOUR = 0xFF7F145A      # line colour R, G, B, A bytes 5a 14 7f ff (RGB 0x80 = full, alpha 0xff like the game's own defs): vivid purple
@@ -1147,7 +1188,625 @@ dl_out:
   jr ra
   addiu sp,sp,96
 
+
+; ================= pause map
+; GetHudMarker(i), in place of daddu s0,v0,zero (v0 = i; the slot ran lw a0,1864(s2))
+pm_idx:
+  daddu s0,v0,zero
+  bne v0,zero,pi_out
+  nop
+  addiu sp,sp,-144
+  sd ra,0(sp)
+  sd a0,8(sp)
+  sq s1,16(sp)
+  sq s2,32(sp)
+  sq s3,48(sp)
+  sq s4,64(sp)
+  sq s5,80(sp)
+  sq s7,96(sp)
+{li("s7", ST)}
+  sw zero,{F_BARN}(s7)
+  ori t0,zero,0xffff
+  sw t0,{F_LASTD}(s7)
+  sw zero,{F_FOK}(s7)
+  sw zero,{F_PPX}(s7)
+  sw zero,{F_PPZ}(s7)
+  jal pm_build
+  nop
+  ld ra,0(sp)
+  ld a0,8(sp)
+  lq s1,16(sp)
+  lq s2,32(sp)
+  lq s3,48(sp)
+  lq s4,64(sp)
+  lq s5,80(sp)
+  lq s7,96(sp)
+  addiu sp,sp,144
+pi_out:
+  jr ra
+  nop
+
+; build the pieces: the whole route from the player to the marker, corners only
+pm_build:
+  addiu sp,sp,-16
+  sd ra,0(sp)
+{li("s7", ST)}
+{li("s5", NODES)}
+  sw zero,{F_PN}(s7)
+  sw zero,{F_PK}(s7)
+  jal player_pos
+  nop
+  beq v0,zero,pb_out
+  nop
+  swc1 $f12,{F_PPX}(s7)
+  swc1 $f13,{F_PPZ}(s7)
+  lw t0,{F_VALID}(s7)
+  beq t0,zero,pb_out
+  nop
+  lw s4,{F_N}(s7)
+  blez s4,pb_out
+  nop
+  addiu a1,zero,{PLMAX}
+{li("a2", PL)}
+{lif("$f15", 1.0e20)}
+  jal make_dots
+  nop
+  slti t0,v0,2
+  bne t0,zero,pb_out
+  nop
+  ; drop corners that lie on the straight line between their neighbours
+{li("s1", PL)}
+  addiu s2,zero,1            ; points kept
+  addiu s3,zero,1            ; i
+  addiu t9,v0,-1             ; last index
+pb_simp:
+  slt t0,s3,t9
+  beq t0,zero,pb_last
+  nop
+  addiu t0,s2,-1
+  sll t0,t0,4
+  addu t0,t0,s1              ; A = last kept
+  sll t1,s3,4
+  addu t1,t1,s1              ; B = point i
+  addiu t2,t1,16             ; C = point i+1
+  lwc1 $f0,0(t0)
+  lwc1 $f1,4(t0)
+  lwc1 $f2,0(t1)
+  sub.s $f2,$f2,$f0
+  lwc1 $f3,4(t1)
+  sub.s $f3,$f3,$f1
+  lwc1 $f4,0(t2)
+  sub.s $f4,$f4,$f0
+  lwc1 $f5,4(t2)
+  sub.s $f5,$f5,$f1
+  mul.s $f6,$f2,$f5
+  mul.s $f7,$f3,$f4
+  sub.s $f6,$f6,$f7
+  abs.s $f6,$f6              ; |AB x AC|
+  mul.s $f7,$f4,$f4
+  mul.s $f8,$f5,$f5
+  add.s $f7,$f7,$f8
+  sqrt.s $f7,$f7             ; |AC|
+  lui t3,hi(pm_tol)
+  lwc1 $f8,lo(pm_tol)(t3)
+  mul.s $f7,$f7,$f8
+  c.lt.s $f7,$f6
+  bc1f pb_skip
+  nop
+  sll t0,s2,4
+  addu t0,t0,s1
+  lw t3,0(t1)
+  sw t3,0(t0)
+  lw t3,4(t1)
+  sw t3,4(t0)
+  addiu s2,s2,1
+pb_skip:
+  beq zero,zero,pb_simp
+  addiu s3,s3,1
+pb_last:
+  sll t1,t9,4
+  addu t1,t1,s1
+  sll t0,s2,4
+  addu t0,t0,s1
+  lw t3,0(t1)
+  sw t3,0(t0)
+  lw t3,4(t1)
+  sw t3,4(t0)
+  addiu s2,s2,1
+  ; step k so that at most SEGMAX pieces are made
+  addiu t9,s2,-1             ; last index
+  addiu t0,zero,{SEGMAX}
+  addiu t1,t9,{SEGMAX - 1}
+  div t1,t0
+  mflo s3                    ; k = ceil(last / SEGMAX)
+  daddu t4,zero,zero         ; j
+{li("t5", SEG)}
+  daddu t6,zero,zero         ; pieces
+pb_seg:
+  slt t0,t4,t9
+  beq t0,zero,pb_done
+  nop
+  addu t7,t4,s3
+  slt t0,t9,t7
+  movn t7,t9,t0              ; next = min(j + k, last)
+  sll t0,t4,4
+  addu t0,t0,s1
+  sll t1,t7,4
+  addu t1,t1,s1
+  daddu t4,t7,zero
+  lwc1 $f0,0(t0)
+  lwc1 $f1,4(t0)
+  lwc1 $f2,0(t1)
+  lwc1 $f3,4(t1)
+  sub.s $f4,$f2,$f0
+  sub.s $f5,$f3,$f1
+  mul.s $f6,$f4,$f4
+  mul.s $f7,$f5,$f5
+  add.s $f6,$f6,$f7
+  sqrt.s $f6,$f6
+{lif("$f7", 0.5, "t0")}
+  c.lt.s $f6,$f7
+  bc1t pb_seg
+  nop
+  add.s $f8,$f0,$f2
+{lif("$f7", 0.5, "t0")}
+  mul.s $f8,$f8,$f7
+  swc1 $f8,0(t5)
+  add.s $f8,$f1,$f3
+  mul.s $f8,$f8,$f7
+  swc1 $f8,4(t5)
+  div.s $f8,$f4,$f6
+  swc1 $f8,8(t5)
+  div.s $f8,$f5,$f6
+  swc1 $f8,12(t5)
+  swc1 $f6,16(t5)
+  addiu t5,t5,32
+  addiu t6,t6,1
+  slti t0,t6,{SEGMAX}
+  bne t0,zero,pb_seg
+  nop
+pb_done:
+  sw t6,{F_PN}(s7)
+pb_out:
+  ld ra,0(sp)
+  jr ra
+  addiu sp,sp,16
+
+; GetHudMarker, in place of jal 0x582FE0 (return undefined): hand out the next bar,
+; at its piece's middle, or at the player when the route has fewer pieces
+pm_none:
+{li("t0", ST)}
+  lw t1,{F_PK}(t0)
+  sltiu t3,t1,{SEGMAX}
+  beq t3,zero,pn_undef
+  addiu t2,t1,1
+  sw t2,{F_PK}(t0)
+  lwc1 $f12,{F_PPX}(t0)
+  lwc1 $f13,{F_PPZ}(t0)
+  lw t2,{F_PN}(t0)
+  sltu t3,t1,t2
+  beq t3,zero,pn_obj
+  sll t1,t1,5
+{li("t2", SEG)}
+  addu t1,t1,t2
+  lwc1 $f12,0(t1)
+  lwc1 $f13,4(t1)
+pn_obj:
+  j 0x2CDF00                 ; {{type, posX, posZ}}, returns to GetHudMarker's own exit
+  addiu a0,zero,{TYPE_ROUTE}
+pn_undef:
+  j 0x582FE0
+  nop
+
+; attachMovie, in place of jal 0x449688 (the slot ran lw a0,..): s0 = the new clip or 0,
+; 32(sp) of the caller = the symbol name (a game string, text at +8)
+pm_attach:
+  daddu v1,a0,zero
+  beq s0,zero,pa_ret
+  nop
+{ptr_check("s0", "pa_ret")}
+  lw t0,4(s0)
+{li("t1", CLIP_VT)}
+  bne t0,t1,pa_ret
+  nop
+  lw t0,32(sp)
+{ptr_check("t0", "pa_ret")}
+  lw t1,8(t0)
+{li("t2", 0x70696C62)}
+  bne t1,t2,pa_ret           ; "blip"
+  nop
+  lw t1,12(t0)
+{li("t2", 0x0030315F)}
+  bne t1,t2,pa_ret           ; "_10"
+  nop
+  lw t0,68(s0)
+{ptr_check("t0", "pa_ret")}
+  lw t0,8(t0)
+{ptr_check("t0", "pa_ret")}
+  lw t1,8(t0)
+{li("t2", 0x5F6C766C)}
+  bne t1,t2,pa_ret           ; "lvl_"
+  nop
+  addiu sp,sp,-64
+  sd ra,0(sp)
+  sd v1,8(sp)
+  sq s7,16(sp)
+  sq s1,32(sp)
+{li("s7", ST)}
+  lw t1,12(t0)
+{li("t2", 0x67616C66)}
+  bne t1,t2,pa_mission       ; "flag": the player's flag in lvl_flag
+  nop
+  lbu t1,16(t0)
+  bne t1,zero,pa_out
+  nop
+  ; a new flag: the old route goes until it is placed
+  sw s0,{F_FLAG}(s7)
+  sw zero,{F_FOK}(s7)
+  sw zero,{F_PN}(s7)
+  jal pm_allbars
+  nop
+  beq zero,zero,pa_out
+  nop
+pa_mission:
+{li("t2", 0x7373696D)}
+  bne t1,t2,pa_out           ; "miss"
+  nop
+  lw t1,16(t0)
+{li("t2", 0x006E6F69)}
+  bne t1,t2,pa_out           ; "ion"
+  nop
+  ; a new pass of the map's blips starts again at a lower depth
+  lhu t1,84(s0)
+  lw t2,{F_LASTD}(s7)
+  sw t1,{F_LASTD}(s7)
+  sltu t3,t2,t1
+  bne t3,zero,pa_same
+  nop
+  sw zero,{F_BARN}(s7)
+pa_same:
+  ; small map (blipScale 50) or zoomed (120)
+  lwc1 $f0,12(s0)
+{lif("$f1", 0.85, "t0")}
+  c.lt.s $f0,$f1
+  bc1f pa_micro
+  nop
+{lif("$f10", MACRO_S * MACRO_FLASH, "t0")}
+{lif("$f11", MACRO_OX * MACRO_FLASH, "t0")}
+{lif("$f12", MACRO_OZ * MACRO_FLASH, "t0")}
+  beq zero,zero,pa_mode
+  nop
+pa_micro:
+{lif("$f10", MICRO_S, "t0")}
+{lif("$f11", MICRO_OX, "t0")}
+{lif("$f12", MICRO_OZ, "t0")}
+pa_mode:
+  swc1 $f10,{F_S}(s7)
+  swc1 $f11,{F_OX}(s7)
+  swc1 $f12,{F_OZ}(s7)
+  lw s1,{F_BARN}(s7)
+  sltiu t0,s1,{SEGMAX}
+  beq t0,zero,pa_out
+  addiu t0,s1,1
+  sw t0,{F_BARN}(s7)
+  sll t0,s1,2
+{li("t1", BARS)}
+  addu t0,t0,t1
+  sw s0,0(t0)
+  ; colour: multiply, then add (alpha, red, green, blue)
+  lui t0,hi(pm_mul)
+  addiu t0,t0,lo(pm_mul)
+  addiu t1,zero,32
+  daddu t2,s0,zero
+pa_cx:
+  lw t3,0(t0)
+  sw t3,36(t2)
+  addiu t0,t0,4
+  addiu t1,t1,-4
+  bne t1,zero,pa_cx
+  addiu t2,t2,4
+  daddu a0,s0,zero
+  jal pm_bar
+  daddu a1,s1,zero
+pa_out:
+  ld ra,0(sp)
+  ld v1,8(sp)
+  lq s7,16(sp)
+  lq s1,32(sp)
+  addiu sp,sp,64
+pa_ret:
+  daddu a0,v1,zero
+  j 0x449688
+  nop
+
+; one bar: a0 = clip, a1 = bar number; along piece a1, or zero size when there is none
+pm_bar:
+{li("t9", ST)}
+  lw t0,{F_PN}(t9)
+  sltu t0,a1,t0
+  bne t0,zero,pr_piece
+  nop
+  sw zero,12(a0)
+  sw zero,16(a0)
+  sw zero,20(a0)
+  jr ra
+  sw zero,24(a0)
+pr_piece:
+  sll t5,a1,5
+{li("t0", SEG)}
+  addu t5,t5,t0
+  lwc1 $f10,{F_S}(t9)
+  lwc1 $f0,0(t5)
+  mul.s $f0,$f0,$f10
+  lwc1 $f1,{F_OX}(t9)
+  add.s $f0,$f0,$f1
+  swc1 $f0,28(a0)            ; x on the map
+  lwc1 $f0,4(t5)
+  mul.s $f0,$f0,$f10
+  lwc1 $f1,{F_OZ}(t9)
+  add.s $f0,$f0,$f1
+  swc1 $f0,32(a0)            ; y on the map
+  lui t0,hi(pm_w)
+  lwc1 $f6,lo(pm_w)(t0)
+  lwc1 $f4,16(t5)
+  mul.s $f4,$f4,$f10
+  add.s $f4,$f4,$f6          ; length on the map + one width (the ends overlap)
+{lif("$f7", 0.1, "t0")}
+  mul.s $f4,$f4,$f7          ; / 10, the square's width
+{lif("$f7", 1.0 / 12.0, "t0")}
+  mul.s $f6,$f6,$f7          ; / 12, the square's height
+  lwc1 $f0,8(t5)
+  lwc1 $f1,12(t5)
+  mul.s $f7,$f0,$f4
+  swc1 $f7,12(a0)            ; a
+  mul.s $f7,$f1,$f4
+  swc1 $f7,16(a0)            ; b
+  mul.s $f7,$f1,$f6
+  neg.s $f7,$f7
+  swc1 $f7,20(a0)            ; c
+  mul.s $f7,$f0,$f6
+  jr ra
+  swc1 $f7,24(a0)            ; d
+
+; rewrite every bar attached this pass (keeps s-registers but s7)
+pm_allbars:
+  addiu sp,sp,-48
+  sd ra,0(sp)
+  sq s0,16(sp)
+  sq s1,32(sp)
+{li("s7", ST)}
+  daddu s1,zero,zero
+pab_k:
+  lw t0,{F_BARN}(s7)
+  slt t0,s1,t0
+  beq t0,zero,pab_out
+  nop
+  sll t0,s1,2
+{li("t1", BARS)}
+  addu t0,t0,t1
+  lw a0,0(t0)
+{ptr_check("a0", "pab_next")}
+  lw t0,4(a0)
+{li("t1", CLIP_VT)}
+  bne t0,t1,pab_next
+  nop
+  jal pm_bar
+  daddu a1,s1,zero
+pab_next:
+  beq zero,zero,pab_k
+  addiu s1,s1,1
+pab_out:
+  ld ra,0(sp)
+  lq s0,16(sp)
+  lq s1,32(sp)
+  jr ra
+  addiu sp,sp,48
+
+; clip set-property, in place of jal 0x44EFA0 (a0 = clip, a1 = name, a2 = value; the
+; slot ran daddu a2,a3,zero). Runs for every property set: the first test is cheap.
+pm_set:
+  lui t0,{hi(ST)}
+  lw t1,{lo(ST) + F_FLAG}(t0)
+  bne a0,t1,ps_go
+  nop
+  lw t1,0(a1)
+{ptr_check("t1", "ps_go")}
+  lw t2,8(t1)
+{li("t3", 0x6373785F)}
+  bne t2,t3,ps_go            ; "_xsc"
+  nop
+  lw t2,12(t1)
+{li("t3", 0x00656C61)}
+  bne t2,t3,ps_go            ; "ale": the placed flag's pulse, every frame
+  nop
+  addiu sp,sp,-160
+  sd ra,0(sp)
+  sd a0,8(sp)
+  sd a1,16(sp)
+  sd a2,24(sp)
+  sd a3,32(sp)
+  sq s1,48(sp)
+  sq s2,64(sp)
+  sq s3,80(sp)
+  sq s4,96(sp)
+  sq s5,112(sp)
+  sq s7,128(sp)
+  jal pm_flag
+  nop
+  ld ra,0(sp)
+  ld a0,8(sp)
+  ld a1,16(sp)
+  ld a2,24(sp)
+  ld a3,32(sp)
+  lq s1,48(sp)
+  lq s2,64(sp)
+  lq s3,80(sp)
+  lq s4,96(sp)
+  lq s5,112(sp)
+  lq s7,128(sp)
+  addiu sp,sp,160
+ps_go:
+  j 0x44EFA0
+  nop
+
+; the placed flag (a0): when its spot changed, solve the route to it and redraw the bars
+pm_flag:
+  addiu sp,sp,-16
+  sd ra,0(sp)
+{li("s7", ST)}
+{li("s5", NODES)}
+  lw t0,8(a0)
+{ptr_check("t0", "pf_out")}
+  lw t1,8(t0)
+{li("t2", 0x67616C66)}
+  bne t1,t2,pf_out           ; "flag"
+  nop
+  lw t0,{F_BARN}(s7)
+  blez t0,pf_out             ; no bars yet: scale and offsets not known
+  nop
+  lw s4,{F_N}(s7)
+  blez s4,pf_out
+  nop
+  lw t0,{F_BLOB}(s7)
+  beq t0,zero,pf_out
+  nop
+  lwc1 $f10,{F_S}(s7)
+  lwc1 $f12,28(a0)
+  lwc1 $f1,{F_OX}(s7)
+  sub.s $f12,$f12,$f1
+  div.s $f12,$f12,$f10       ; world x
+  lwc1 $f13,32(a0)
+  lwc1 $f1,{F_OZ}(s7)
+  sub.s $f13,$f13,$f1
+  div.s $f13,$f13,$f10       ; world z
+  lw t0,{F_FOK}(s7)
+  beq t0,zero,pf_new
+  nop
+  lwc1 $f0,{F_FX}(s7)
+  c.eq.s $f0,$f12
+  bc1f pf_new
+  nop
+  lwc1 $f0,{F_FZ}(s7)
+  c.eq.s $f0,$f13
+  bc1t pf_out
+  nop
+pf_new:
+  swc1 $f12,{F_FX}(s7)
+  swc1 $f13,{F_FZ}(s7)
+  addiu t0,zero,1
+  sw t0,{F_FOK}(s7)
+  jal pm_solve
+  nop
+  jal pm_build
+  nop
+  jal pm_allbars
+  nop
+pf_out:
+  ld ra,0(sp)
+  jr ra
+  addiu sp,sp,16
+
+; solve the whole route to (f12, f13) at once (s4 = nodes, s5 = NODES, s7 = ST)
+pm_solve:
+  addiu sp,sp,-32
+  sd ra,0(sp)
+  sq s0,16(sp)
+  swc1 $f12,{F_MX}(s7)
+  swc1 $f13,{F_MZ}(s7)
+  addiu t1,zero,1
+  sw t1,{F_MSET}(s7)
+  sw zero,{F_VALID}(s7)
+  sw zero,{F_SOLVE}(s7)
+  jal nearest_edge
+  nop
+  bltz v0,pv_out
+  nop
+  sw v0,{F_SU}(s7)
+  sw v1,{F_SV}(s7)
+  swc1 $f2,{F_MPX}(s7)
+  swc1 $f4,{F_MPY}(s7)
+  swc1 $f3,{F_MPZ}(s7)
+{lif("$f5", INF)}
+  daddu t0,s5,zero
+  daddu t1,s4,zero
+  ori t2,zero,0xffff
+pv_init:
+  swc1 $f5,{N_DIST}(t0)
+  sh t2,{N_NEXT}(t0)
+  addiu t1,t1,-1
+  bne t1,zero,pv_init
+  addiu t0,t0,48
+{node_addr("t0", "v0", "t1")}
+  mul.s $f5,$f0,$f1
+  swc1 $f5,{N_DIST}(t0)
+{node_addr("t0", "v1", "t1")}
+{lif("$f5", 1.0)}
+  sub.s $f5,$f5,$f0
+  mul.s $f5,$f5,$f1
+  swc1 $f5,{N_DIST}(t0)
+  addiu s0,zero,2000
+pv_sweep:
+  lw a0,{F_DIR}(s7)
+  xori t1,a0,1
+  jal sweep
+  sw t1,{F_DIR}(s7)
+  beq v0,zero,pv_done
+  nop
+  addiu s0,s0,-1
+  bne s0,zero,pv_sweep
+  nop
+  beq zero,zero,pv_out
+  nop
+pv_done:
+  addiu t1,zero,1
+  sw t1,{F_VALID}(s7)
+pv_out:
+  ld ra,0(sp)
+  lq s0,16(sp)
+  jr ra
+  addiu sp,sp,32
+
+; removeMovieClip, in place of jal 0x457E50 (a1 = the clip; the slot ran addiu a0,a0,36)
+pm_remove:
+  lui t0,{hi(ST)}
+  lw t1,{lo(ST) + F_FLAG}(t0)
+  bne a1,t1,pm_rm_go
+  nop
+  addiu sp,sp,-48
+  sd ra,0(sp)
+  sd a0,8(sp)
+  sd a1,16(sp)
+  sq s7,32(sp)
+{li("s7", ST)}
+  sw zero,{F_FLAG}(s7)
+  sw zero,{F_FOK}(s7)
+  sw zero,{F_PN}(s7)
+  jal pm_allbars
+  nop
+  ld ra,0(sp)
+  ld a0,8(sp)
+  ld a1,16(sp)
+  lq s7,32(sp)
+  addiu sp,sp,48
+pm_rm_go:
+  j 0x457E50
+  nop
+
 ; ================= settings (can be changed while the game runs)
+pm_w:
+  .word {fbits(PM_WIDTH)}
+pm_mul:
+  .word {fbits(PM_MUL[0])}
+  .word {fbits(PM_MUL[1])}
+  .word {fbits(PM_MUL[2])}
+  .word {fbits(PM_MUL[3])}
+pm_add:
+  .word {fbits(PM_ADD[0])}
+  .word {fbits(PM_ADD[1])}
+  .word {fbits(PM_ADD[2])}
+  .word {fbits(PM_ADD[3])}
+pm_tol:
+  .word {fbits(PM_TOL)}
 halfw:
   .word {fbits(HALF_WIDTH)}
 colour:
@@ -1163,6 +1822,8 @@ uvsolid:
 
 def build():
     assert DOTS + 16 * NM <= CL and CL + 128 <= VB and VB + 128 <= SCR and SCR + 16 * 128 <= NODES
+    assert NODES + 48 * MAXN <= PL and PL + 16 * PLMAX <= SEG and SEG + 32 * SEGMAX <= BARS and BARS + 4 * SEGMAX <= AREA_END
+    assert F_PPZ + 4 <= 0x100
     code, labels = assemble(CODE, SRC)
     return code, labels
 
@@ -1170,7 +1831,7 @@ def build():
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "live":
     code, labels = build()
     hooks = [(a, o, 0x0C000000 | (labels[l] >> 2)) for a, o, l in HOOKS]
-    json.dump({"words": sorted(code.items()), "hooks": hooks, "area": [CODE, ST, NODES + 48 * MAXN]},
+    json.dump({"words": sorted(code.items()), "hooks": hooks, "area": [CODE, ST, AREA_END]},
               open("live.json", "w"))
     print("live.json written,", len(code), "words")
 
@@ -1407,3 +2068,181 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "drawtest":
         M = struct.unpack_from("<I", d, MARKER)[0]
         struct.pack_into("<2f", d, M + 24, float(sys.argv[2]), float(sys.argv[3]))
     test_draw(d)
+
+
+# ---------------------------------------------------------------- pause map test
+def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
+    """The pause map as the game runs it: GetHudMarker(0) builds the pieces (pm_idx),
+    every GetHudMarker past the real markers hands out a bar (pm_none), attachMovie
+    places each bar clip in a fake lvl_mission (pm_attach). With flag = (x, z): a flag
+    clip is attached in lvl_flag at that spot, its pulse sets _xscale (pm_set), and
+    the bars must now follow the route to the flag. Then removeMovieClip on the flag
+    (pm_remove) must hide every bar. Draws roads, bars, player and marker or flag."""
+    from PIL import Image, ImageDraw
+    e, ref, dots = test(dump)
+    code, labels = build()
+    f = lambda a: struct.unpack("<f", struct.pack("<I", e.rd(a, 4)))[0]
+    sp = 0x01F00000
+    e.r[29] = sp
+    e.r[2] = 0
+    e.call(labels["pm_idx"], ())
+    n = e.rd(ST + F_PN, 4)
+    print("pieces", n)
+    if micro:
+        S, OX, OZ, scale = MICRO_S, MICRO_OX, MICRO_OZ, 1.2
+    else:
+        S, OX, OZ, scale = MACRO_S * MACRO_FLASH, MACRO_OX * MACRO_FLASH, MACRO_OZ * MACRO_FLASH, 0.5
+    base = 0x01E00000
+    def gstr(a, text):
+        e.wr(a, 4, 0x00070001)
+        raw = text + b"\0" * (8 - len(text) % 4)
+        for i in range(0, len(raw), 4):
+            e.wr(a + 8 + i, 4, struct.unpack_from("<I", raw, i)[0])
+    gstr(base, b"blip_10")
+    gstr(base + 0x40, b"lvl_mission")
+    gstr(base + 0x80, b"lvl_flag")
+    gstr(base + 0xC0, b"flag")
+    gstr(base + 0xE0, b"_xscale")
+    gstr(base + 0x400, b"_yscale")
+    mission, flagp = base + 0x100, base + 0x140
+    e.wr(mission + 8, 4, base + 0x40)
+    e.wr(flagp + 8, 4, base + 0x80)
+    for a in (0x449688, 0x44EFA0, 0x457E50):
+        e.hooks[a] = lambda em: None
+    def attach(clip, parent, x, y, depth):
+        for i in range(0, 0x60, 4):
+            e.wr(clip + i, 4, 0)
+        e.wr(clip + 4, 4, CLIP_VT)
+        e.wr(clip + 68, 4, parent)
+        e.wr(clip + 84, 4, 0x80000000 | (0x4000 + depth))
+        for off, v in ((12, scale), (24, scale), (28, x), (32, y), (36, 1.0), (40, 1.0), (44, 1.0), (48, 1.0)):
+            e.wr(clip + off, 4, fbits(v))
+        e.wr(sp + 32, 4, base)
+        e.r[29] = sp
+        e.r[16] = clip
+        e.r[4] = 0x1234
+        e.call(labels["pm_attach"], ())
+        assert e.r[4] & 0xffffffff == 0x1234, "pm_attach must hand a0 back"
+    # GetHudMarker past the real markers: bars at piece middles, the rest at the player
+    clips = []
+    for k in range(SEGMAX + 1):
+        e.r[29] = sp
+        got = []
+        e.hooks[0x2CDF00] = lambda em: got.append((em.r[4] & 0xffff, struct.unpack("<f", struct.pack("<I", em.f[12]))[0], struct.unpack("<f", struct.pack("<I", em.f[13]))[0]))
+        e.hooks[0x582FE0] = lambda em: got.append(None)
+        e.call(labels["pm_none"], ())
+        if got[0] is None:
+            assert k == SEGMAX, "bars handed out: %d" % k
+            break
+        t, x, z = got[0]
+        assert t == TYPE_ROUTE
+        clip = base + 0x1000 + 0x80 * k
+        attach(clip, mission, x * S + OX, z * S + OZ, 20 + k)
+        clips.append(clip)
+    def matrices():
+        return [[f(c + 4 * j) for j in range(3, 17)] for c in clips]
+    def segs():
+        return [[f(SEG + 32 * k + 4 * j) for j in range(5)] for k in range(e.rd(ST + F_PN, 4))]
+    bars = matrices()
+    shown = sum(1 for m in bars if any(m[:4]))
+    print("bars", len(clips), "shown", shown)
+    assert shown == n
+    m = bars[0]
+    print(" bar 0 matrix", [round(v, 3) for v in m[:6]], "mult", m[6:10], "add", [round(v, 3) for v in m[10:14]])
+    goal = ref["marker"]
+    if flag:
+        fclip = base + 0x3000
+        fx, fz = flag
+        attach(fclip, flagp, fx * S + OX, fz * S + OZ, 0)
+        e.wr(fclip + 8, 4, base + 0xC0)
+        assert e.rd(ST + F_FLAG, 4) == fclip
+        assert not any(any(m[:4]) for m in matrices()), "a new flag hides the old route"
+        # a set of another property, then of another clip's _xscale: nothing happens
+        e.wr(sp - 64, 4, base + 0x400)
+        e.r[4], e.r[5] = fclip, sp - 64
+        e.call(labels["pm_set"], ())
+        e.wr(sp - 64, 4, base + 0xE0)
+        e.r[4], e.r[5] = clips[0], sp - 64
+        e.call(labels["pm_set"], ())
+        assert e.rd(ST + F_PN, 4) == 0
+        # the pulse
+        e.r[4], e.r[5], e.r[6], e.r[7] = fclip, sp - 64, 0x77, 0x99
+        st0 = e.steps
+        e.call(labels["pm_set"], ())
+        print(" route solved in", e.steps - st0, "instructions")
+        assert (e.r[4], e.r[5], e.r[6] & 0xffffffff, e.r[7]) == (fclip, sp - 64, 0x77, 0x99), "pm_set must keep a0-a3"
+        n2 = e.rd(ST + F_PN, 4)
+        bars = matrices()
+        shown = sum(1 for m in bars if any(m[:4]))
+        print("flag", flag, "pieces", n2, "shown", shown)
+        assert n2 > 0 and shown == n2
+        sg = segs()
+        last = sg[-1]
+        end = (last[0] + last[2] * last[4] / 2, last[1] + last[3] * last[4] / 2)
+        print(" route ends at", [round(v, 1) for v in end])
+        goal = flag
+        # a second pulse at the same spot does not solve again
+        e.wr(ST + F_PN, 4, 12345)
+        e.r[4], e.r[5] = fclip, sp - 64
+        e.call(labels["pm_set"], ())
+        assert e.rd(ST + F_PN, 4) == 12345
+        e.wr(ST + F_PN, 4, n2)
+        # remove the flag: the bars go
+        e.r[4], e.r[5] = 0x5555, fclip
+        e.call(labels["pm_remove"], ())
+        assert e.r[5] == fclip and e.r[4] == 0x5555
+        assert not any(any(m[:4]) for m in matrices()), "removing the flag hides the route"
+        assert e.rd(ST + F_FLAG, 4) == 0
+        print(" flag removed: bars hidden")
+        e.wr(ST + F_PN, 4, n2)
+        for k, c in enumerate(clips):
+            e.r[4], e.r[5] = c, k
+            e.call(labels["pm_bar"], ())
+        bars = matrices()
+        sg = segs()
+    else:
+        sg = segs()
+    # picture: roads grey, bars purple, in map units around the route
+    w = lambda a: struct.unpack_from("<I", dump, a)[0]
+    pts = [(mx * S + OX, mz * S + OZ) for mx, mz, *_ in sg] or [(0, 0)]
+    x0 = min(p[0] for p in pts) - 40
+    y0 = min(p[1] for p in pts) - 40
+    x1 = max(p[0] for p in pts) + 40
+    y1 = max(p[1] for p in pts) + 40
+    k = 800 / max(x1 - x0, y1 - y0)
+    im = Image.new("RGB", (int((x1 - x0) * k) + 1, int((y1 - y0) * k) + 1), (40, 48, 40))
+    dr = ImageDraw.Draw(im)
+    P = lambda x, y: ((x - x0) * k, (y - y0) * k)
+    B = w(w(STREETMAP) + 12)
+    nn = w(B + 20)
+    nodes = [(f(NODES + 48 * i), f(NODES + 48 * i + 8)) for i in range(nn)]
+    for i in range(nn):
+        for j in range(4):
+            nb = e.rd(NODES + 48 * i + N_NB + 2 * j, 2)
+            if nb != 0xFFFF and nb > i:
+                a, b = nodes[i], nodes[nb]
+                dr.line([P(a[0] * S + OX, a[1] * S + OZ), P(b[0] * S + OX, b[1] * S + OZ)], fill=(110, 120, 110), width=1)
+    for m in bars:
+        a, b, c, d, tx, ty = m[:6]
+        if not any((a, b, c, d)):
+            continue
+        corners = [(-5, -6), (5, -6), (5, 6), (-5, 6)]
+        poly = [P(a * x + c * y + tx, b * x + d * y + ty) for x, y in corners]
+        dr.polygon(poly, fill=(180, 40, 254))
+    px, pz = ref["player"]
+    for (x, z), col in (((px, pz), (255, 255, 255)), (goal, (255, 40, 40))):
+        cx, cy = P(x * S + OX, z * S + OZ)
+        dr.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], outline=col, width=2)
+    im.save(out)
+    print("wrote", out)
+    return sg, bars
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "pmtest":
+    d = bytearray(open(os.environ.get("GF_DUMP", "now.bin"), "rb").read())
+    if len(sys.argv) > 3:
+        M = struct.unpack_from("<I", d, MARKER)[0]
+        struct.pack_into("<2f", d, M + 24, float(sys.argv[2]), float(sys.argv[3]))
+    fl = os.environ.get("GF_FLAG")
+    test_pm(d, micro=os.environ.get("GF_MICRO") == "1",
+            flag=tuple(float(v) for v in fl.split(",")) if fl else None)

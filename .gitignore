@@ -7,3 +7,4 @@ pes5/tools/**/out/
 godfather/tools/**/live.json
 godfather/tools/**/minimap_test.png
 godfather/tools/**/*.bin
+godfather/tools/**/pausemap_test.png
