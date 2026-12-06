@@ -1377,7 +1377,8 @@ pb_out:
 pm_none:
 {li("t0", ST)}
   lw t1,{F_PK}(t0)
-  sltiu t3,t1,{SEGMAX}
+  lw t2,{F_PN}(t0)
+  sltu t3,t1,t2              ; only the route's own pieces (110 always froze the map, #205)
   beq t3,zero,pn_undef
   addiu t2,t1,1
   sw t2,{F_PK}(t0)
@@ -2132,7 +2133,7 @@ def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
         e.hooks[0x582FE0] = lambda em: got.append(None)
         e.call(labels["pm_none"], ())
         if got[0] is None:
-            assert k == SEGMAX, "bars handed out: %d" % k
+            assert k == n, "bars handed out: %d" % k
             break
         t, x, z = got[0]
         assert t == TYPE_ROUTE
