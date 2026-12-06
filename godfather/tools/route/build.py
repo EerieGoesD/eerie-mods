@@ -81,8 +81,8 @@ HOOKS = [
 ]
 # a solid white texel of hud001 (inside the minimap's white disc, texel 56, 61), UV x 4096
 U_SOLID, V_SOLID = 904, 984
-COLOUR = 0x80792652      # line colour R, G, B, A bytes 52 26 79 80 (0x80 = full): purple
-HALF_WIDTH = 2.0         # half the line's width, in minimap units (the red X is 24 wide)
+COLOUR = 0xFF7F145A      # line colour R, G, B, A bytes 5a 14 7f ff (RGB 0x80 = full, alpha 0xff like the game's own defs): vivid purple
+HALF_WIDTH = 3.0         # half the line's width, in minimap units (the red X is 24 wide)
 
 MINI = 0x494E494D
 
