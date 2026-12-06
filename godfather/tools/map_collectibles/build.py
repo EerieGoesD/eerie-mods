@@ -247,8 +247,8 @@ patch:
   nop
   bne v0,zero,check
   nop
-scan:
-  lui s0,0x0100
+scan:                        ; from the end of the game's own program (0x646ED0) to the end of memory:
+  lui s0,0x0065              ; the movie has been seen at 0x1678958 and at 0xE2AD18
   lui s1,0x0200
 scan_loop:
   daddu a0,s0,zero
