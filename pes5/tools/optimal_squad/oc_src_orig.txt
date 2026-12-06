@@ -1,0 +1,510 @@
+
+; ---- Optimal Check: formation menu row 9 (was Controls). Picks the formation variant whose
+; best eligible starting eleven has the highest total Overall, applies it and reorders the
+; line-up. Work buffers live at OCB (free RAM below the program).
+ochandler:
+  jal ocmain
+  daddu a0,s0,zero
+  j 0x89de08
+  nop
+
+oclabel:
+  lui t9,0x3c
+  ori t9,t9,0x0b
+  bne a0,t9,ocl1
+  nop
+  lui v0,hi(STR2)
+  jr ra
+  addiu v0,v0,lo(STR2)
+ocl1:
+  j 0x1f03d0
+  nop
+
+ocmain:
+  addiu sp,sp,-176
+  sq ra,0(sp)
+  sq s0,16(sp)
+  sq s1,32(sp)
+  sq s2,48(sp)
+  sq s3,64(sp)
+  sq s4,80(sp)
+  sq s5,96(sp)
+  sq s6,112(sp)
+  sq s7,128(sp)
+  sq fp,144(sp)
+  daddu s0,a0,zero
+  addiu s1,s0,664
+  lbu t0,1994(s1)
+  bne t0,zero,ocret
+  nop
+  lbu s2,4(s1)
+  sltiu at,s2,33
+  bne at,zero,occ0
+  nop
+  addiu s2,zero,32
+occ0:
+  daddu s3,zero,zero
+  daddu s4,zero,zero
+  lui s5,hi(OCB)
+  addiu s5,s5,lo(OCB)
+occlp:
+  slt at,s3,s2
+  beq at,zero,occd
+  sll t0,s3,1
+  addu t0,t0,s1
+  lhu a0,900(t0)
+  beq a0,zero,occnx
+  lbu t1,1990(s1)
+  bne t1,zero,occok
+  addu t2,s1,s3
+  lbu t1,224(t2)
+  beq t1,zero,occnx
+  lbu t1,192(t2)
+  beq t1,zero,occnx
+  nop
+occok:
+  jal 0x224480
+  nop
+  beq v0,zero,occnx
+  daddu s6,v0,zero
+  daddu a0,s6,zero
+  jal GET_STAT
+  addiu a1,zero,30
+  lbu t0,3(s6)
+  srl t0,t0,6
+  andi t0,t0,3
+  lbu t1,7(s6)
+  srl t1,t1,4
+  sll t1,t1,2
+  or t0,t0,t1
+  lbu t1,11(s6)
+  srl t1,t1,4
+  sll t1,t1,6
+  or t0,t0,t1
+  lbu t1,15(s6)
+  srl t1,t1,4
+  andi t1,t1,3
+  sll t1,t1,10
+  or t0,t0,t1
+  beq t0,zero,occnx
+  addu t1,s5,s4
+  sb s3,256(t1)
+  sll t2,s4,2
+  addu t2,t2,s5
+  sw v0,384(t2)
+  sw t0,512(t2)
+  addiu s4,s4,1
+occnx:
+  beq zero,zero,occlp
+  addiu s3,s3,1
+occd:
+  slti at,s4,11
+  bne at,zero,ocret
+  nop
+  addiu s6,zero,-1
+  daddu s7,zero,zero
+  daddu fp,zero,zero
+ocflp:
+  sll t0,fp,2
+  lui t1,0x8a
+  addu t1,t1,t0
+  lw s3,3584(t1)
+ocvlp:
+  lbu a2,0(s3)
+  sltiu at,a2,21
+  beq at,zero,ocfnx
+  nop
+  jal ocgen
+  lbu a3,1(s3)
+  jal ocdp
+  daddu a0,zero,zero
+  slt at,s6,v0
+  beq at,zero,ocvnx
+  nop
+  daddu s6,v0,zero
+  lbu t0,0(s3)
+  lbu t1,1(s3)
+  sll t1,t1,8
+  or s7,t0,t1
+ocvnx:
+  beq zero,zero,ocvlp
+  addiu s3,s3,3
+ocfnx:
+  addiu fp,fp,1
+  slti at,fp,8
+  bne at,zero,ocflp
+  nop
+  bltz s6,ocret
+  nop
+  ; rerun the winner with the choice table and walk it back
+  andi a2,s7,255
+  jal ocgen
+  srl a3,s7,8
+  jal ocdp
+  addiu a0,zero,1
+  bne v0,s6,ocret
+  nop
+  lw t0,848(s5)
+  addiu t0,t0,-1
+  addiu t1,s4,-1
+obt:
+  bltz t1,obtd
+  addu t2,s5,t1
+  addiu t3,zero,255
+  sb t3,896(t2)
+  sll t4,t1,10
+  addu t4,t4,s5
+  addu t4,t4,t0
+  lbu t5,12288(t4)
+  sltiu at,t5,12
+  beq at,zero,obtn
+  nop
+  sb t5,896(t2)
+  sll t6,t5,2
+  addu t6,t6,s5
+  lw t6,800(t6)
+  subu t0,t0,t6
+obtn:
+  beq zero,zero,obt
+  addiu t1,t1,-1
+obtd:
+  bne t0,zero,ocret
+  nop
+  ; position p gets the first unused player picked for its category
+  daddu t0,zero,zero
+opl:
+  addu t1,s5,t0
+  lbu t2,768(t1)
+  daddu t3,zero,zero
+opf:
+  slt at,t3,s4
+  beq at,zero,ocret
+  addu t4,s5,t3
+  lbu t5,896(t4)
+  bne t5,t2,opfn
+  nop
+  addiu t5,zero,254
+  sb t5,896(t4)
+  lbu t5,256(t4)
+  beq zero,zero,opd
+  sb t5,960(t1)
+opfn:
+  beq zero,zero,opf
+  addiu t3,t3,1
+opd:
+  addiu t0,t0,1
+  slti at,t0,11
+  bne at,zero,opl
+  nop
+  ; old order, then the rest of the new order (everyone else, old order kept)
+  daddu t0,zero,zero
+oso:
+  addu t1,s1,t0
+  lbu t2,2034(t1)
+  addu t3,s5,t0
+  sb t2,992(t3)
+  addiu t0,t0,1
+  slti at,t0,32
+  bne at,zero,oso
+  nop
+  addiu t0,zero,11
+  daddu t1,zero,zero
+orl:
+  addu t2,s5,t1
+  lbu t3,992(t2)
+  daddu t4,zero,zero
+orc:
+  addu t5,s5,t4
+  lbu t6,960(t5)
+  beq t6,t3,orskip
+  addiu t4,t4,1
+  slti at,t4,11
+  bne at,zero,orc
+  nop
+  slti at,t0,32
+  beq at,zero,ocret
+  addu t5,s5,t0
+  sb t3,960(t5)
+  addiu t0,t0,1
+orskip:
+  addiu t1,t1,1
+  slti at,t1,32
+  bne at,zero,orl
+  nop
+  addiu at,zero,32
+  bne t0,at,ocret
+  nop
+  ; apply the formation to the team (same call the game makes on Set formation)
+  daddu a0,s1,zero
+  addiu a1,s1,2142
+  andi a2,s7,255
+  srl a3,s7,8
+  jal 0x880230
+  daddu t0,zero,zero
+  ; kickers and captain: a starter who leaves hands his duty to whoever takes his position
+  daddu s2,zero,zero
+okl:
+  sll t1,s2,1
+  lui t2,hi(REFTAB)
+  addu t2,t2,t1
+  lhu t2,lo(REFTAB)(t2)
+  addu t2,t2,s1
+  lbu t3,0(t2)
+  daddu t4,zero,zero
+okf:
+  addu t5,s5,t4
+  lbu t6,992(t5)
+  beq t6,t3,okfound
+  nop
+  addiu t4,t4,1
+  slti at,t4,11
+  bne at,zero,okf
+  nop
+  beq zero,zero,oknx
+  nop
+okfound:
+  daddu t7,zero,zero
+okn:
+  addu t5,s5,t7
+  lbu t6,960(t5)
+  beq t6,t3,oknx
+  addiu t7,t7,1
+  slti at,t7,11
+  bne at,zero,okn
+  nop
+  addu t5,s5,t4
+  lbu t6,960(t5)
+  sb t6,0(t2)
+oknx:
+  addiu s2,s2,1
+  slti at,s2,8
+  bne at,zero,okl
+  nop
+  ; write the new order
+  daddu t0,zero,zero
+owo:
+  addu t1,s5,t0
+  lbu t2,960(t1)
+  addu t3,s1,t0
+  sb t2,2034(t3)
+  addiu t0,t0,1
+  slti at,t0,32
+  bne at,zero,owo
+  nop
+  ; redraw (same calls the game makes after Set formation)
+  addiu a0,s0,6296
+  jal 0x895af0
+  daddu a1,s1,zero
+  addiu a0,s0,3320
+  jal 0x874260
+  daddu a1,s1,zero
+  jal 0x324ee0
+  daddu a0,s0,zero
+ocret:
+  lq ra,0(sp)
+  lq s0,16(sp)
+  lq s1,32(sp)
+  lq s2,48(sp)
+  lq s3,64(sp)
+  lq s4,80(sp)
+  lq s5,96(sp)
+  lq s6,112(sp)
+  lq s7,128(sp)
+  lq fp,144(sp)
+  jr ra
+  addiu sp,sp,176
+
+; ocgen(a2 family, a3 level): build that variant on a copy of block 0, then the category of
+; each of the 11 positions into CATS (OCB+768). Uses the caller's s1 (team) and s5 (OCB).
+ocgen:
+  addiu sp,sp,-48
+  sq ra,0(sp)
+  sq s0,16(sp)
+  daddu t0,zero,zero
+ogcp:
+  addu t1,s1,t0
+  lbu t2,2142(t1)
+  addu t3,s5,t0
+  sb t2,0(t3)
+  addiu t0,t0,1
+  slti at,t0,171
+  bne at,zero,ogcp
+  nop
+  daddu a0,zero,zero
+  daddu a1,s5,zero
+  jal 0x880230
+  daddu t0,zero,zero
+  daddu s0,zero,zero
+oggl:
+  addu t0,s5,s0
+  jal 0x2981a0
+  lbu a0,21(t0)
+  lui t1,hi(CATTAB)
+  addu t1,t1,v0
+  lbu t1,lo(CATTAB)(t1)
+  addu t0,s5,s0
+  sb t1,768(t0)
+  addiu s0,s0,1
+  slti at,s0,11
+  bne at,zero,oggl
+  nop
+  lq ra,0(sp)
+  lq s0,16(sp)
+  jr ra
+  addiu sp,sp,48
+
+; ocdp(a0 store): best total Overall for the categories in CATS using the s4 players at OCB,
+; or -1 when some position has nobody who can play it. a0 != 0 also fills the choice table.
+ocdp:
+  addiu sp,sp,-64
+  sq ra,0(sp)
+  sq s0,16(sp)
+  sq s1,32(sp)
+  sq s2,48(sp)
+  daddu s2,a0,zero
+  daddu t0,zero,zero
+odz:
+  addu t1,s5,t0
+  sb zero,784(t1)
+  addiu t0,t0,1
+  slti at,t0,12
+  bne at,zero,odz
+  nop
+  daddu t0,zero,zero
+odc:
+  addu t1,s5,t0
+  lbu t2,768(t1)
+  addu t3,s5,t2
+  lbu t4,784(t3)
+  addiu t4,t4,1
+  sb t4,784(t3)
+  addiu t0,t0,1
+  slti at,t0,11
+  bne at,zero,odc
+  nop
+  addiu t5,zero,1
+  daddu t0,zero,zero
+odw:
+  sll t1,t0,2
+  addu t1,t1,s5
+  sw t5,800(t1)
+  addu t2,s5,t0
+  lbu t2,784(t2)
+  addiu t2,t2,1
+  mult t5,t5,t2
+  addiu t0,t0,1
+  slti at,t0,12
+  bne at,zero,odw
+  nop
+  sw t5,848(s5)
+  slti at,t5,1025
+  beq at,zero,odfail
+  daddu s0,t5,zero
+  daddu t0,zero,zero
+odcap:
+  daddu t6,zero,zero
+  daddu t1,zero,zero
+odck:
+  addu t2,s5,t1
+  lbu t3,784(t2)
+  beq t3,zero,odcn
+  sll t4,t1,2
+  addu t4,t4,s5
+  lw t4,800(t4)
+  divu t0,t4
+  mflo t7
+  addiu t8,t3,1
+  divu t7,t8
+  mfhi t7
+  sltu at,t7,t3
+  beq at,zero,odcn
+  addiu t9,zero,1
+  sllv t9,t9,t1
+  or t6,t6,t9
+odcn:
+  addiu t1,t1,1
+  slti at,t1,12
+  bne at,zero,odck
+  nop
+  sll t2,t0,1
+  addu t2,t2,s5
+  sh t6,8192(t2)
+  sll t2,t0,2
+  addu t2,t2,s5
+  addiu t3,zero,-1
+  sw t3,4096(t2)
+  addiu t0,t0,1
+  slt at,t0,s0
+  bne at,zero,odcap
+  nop
+  sw zero,4096(s5)
+  daddu s1,zero,zero
+odpi:
+  slt at,s1,s4
+  beq at,zero,odpd
+  sll t0,s1,2
+  addu t0,t0,s5
+  lw t8,384(t0)
+  lw t9,512(t0)
+  sll t7,s1,10
+  addu t7,t7,s5
+  addiu t7,t7,12288
+  addiu t0,s0,-1
+odps:
+  beq s2,zero,odp1
+  addiu t1,zero,255
+  addu t2,t7,t0
+  sb t1,0(t2)
+odp1:
+  sll t1,t0,2
+  addu t1,t1,s5
+  lw t2,4096(t1)
+  bltz t2,odpn
+  sll t3,t0,1
+  addu t3,t3,s5
+  lhu t3,8192(t3)
+  and t3,t3,t9
+  beq t3,zero,odpn
+  addu t2,t2,t8
+  daddu t4,zero,zero
+odpk:
+  andi t5,t3,1
+  beq t5,zero,odpkn
+  sll t5,t4,2
+  addu t5,t5,s5
+  lw t5,800(t5)
+  addu t5,t5,t0
+  sll t6,t5,2
+  addu t6,t6,s5
+  lw a0,4096(t6)
+  slt at,a0,t2
+  beq at,zero,odpkn
+  nop
+  sw t2,4096(t6)
+  beq s2,zero,odpkn
+  addu t6,t7,t5
+  sb t4,0(t6)
+odpkn:
+  srl t3,t3,1
+  bne t3,zero,odpk
+  addiu t4,t4,1
+odpn:
+  bne t0,zero,odps
+  addiu t0,t0,-1
+  beq zero,zero,odpi
+  addiu s1,s1,1
+odpd:
+  addiu t0,s0,-1
+  sll t0,t0,2
+  addu t0,t0,s5
+  beq zero,zero,odret
+  lw v0,4096(t0)
+odfail:
+  addiu v0,zero,-1
+odret:
+  lq ra,0(sp)
+  lq s0,16(sp)
+  lq s1,32(sp)
+  lq s2,48(sp)
+  jr ra
+  addiu sp,sp,64

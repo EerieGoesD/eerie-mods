@@ -1,0 +1,73 @@
+# UK League
+West Midlands Village|Aston Villa|AVL
+West Midlands City|Birmingham City|BIR
+Lancashire|Blackburn Rovers|BLA
+Middlebrook|Bolton Wanderers|BOL
+South East London Reds|Charlton Athletic|CHA
+Merseyside Blue|Everton|EVE
+West London White|Fulham|FUL
+Merseyside Red|Liverpool|LIV
+Man Blue|Manchester City|MAC
+Man Red|Manchester United|MAU
+Teesside|Middlesbrough|MID
+Tyneside|Newcastle United|NEW
+Pompy|Portsmouth|POR
+Wearside|Sunderland|SUN
+North East London|Tottenham Hotspur|TOT
+West Midlands Stripes|West Bromwich Albion|WBA
+East London|West Ham United|WHU
+Lancashire Athletic|Wigan Athletic|WIG
+# French Clubs
+Corse Sud|AC Ajaccio|AJA
+Azur|AS Monaco|MON
+Bourgogne|AJ Auxerre|AUX
+Aquitaine|Bordeaux|BOR
+Sarthe|Le Mans|LMS
+Pas de Calais|Lille|LIL
+Rhone|Olympique Lyonnais|LYO
+Moselle|FC Metz|MET
+Meurthe-et-Moselle|Nancy|NAY
+Loire Océan|Nantes|NAT
+Alpes Maritimes|Nice|NIC
+Bouches du Rhone|Olympique Marseille|MAR
+Ile De France|Paris St. Germain|PSG
+Nord|RC Lens|LEN
+Bretagne|Rennes|REN
+Somesterrine|St. Etienne|STE
+Franche-Comté|Sochaux|SOC
+Alsace|Strasbourg|STG
+Garonne|Toulouse FC|TOU
+Aube|Troyes|TRO
+# German Clubs
+Domstadt|FC Koln|KOL
+Alm|Arminia Bielefeld|ABD
+Rhein|Bayer 04 Leverkusen|LEV
+Isar|FC Bayern Munchen|MUN
+Westfalen|Borussia Dortmund|DOR
+Fohlen|Borussia M'gladbach|BMH
+Stahlstadt|MSV Duisburg|DUI
+Rhein-Main|Eintracht Frankfurt|FRA
+Hanseaten|Hamburger SV|HAM
+Niedersachsen|Hannover 96|HAN
+Hauptstadt|Hertha Berlin|HER
+Pfalz|Kaiserslautern|KAI
+Karneval|FSV Mainz 05|MAI
+Franken|FC Nurnberg|NUR
+Ruhr|Schalke 04|SCH
+Neckar|VfB Stuttgart|STU
+Autostadt|VfL Wolfsburg|WOL
+Weser|Werder Bremen|WBR
+# Other Clubs
+Teste Di Moro|Cagliari
+Lisbonera|SL Benfica|BEN
+FC Bosphorus|Besiktas JK|BES
+FC Belgium|Club Brugge|BRU
+Constanti|Fenerbahce|FEN
+Russia Rail FC|Lokomotiv Moscow|LOK
+Peloponnisos|Olympiakos|OLY
+Athenakos FC|Panathinaikos|PAN
+Bruxelles|Anderlecht|AND
+Sheffcor Domake|Shakhtar Donetsk|SDK
+AC Czech|Sparta Prague|SPA
+Esportiva|Sporting Lisbon|LIS
+Caopolo|Sao Paulo|SAO
