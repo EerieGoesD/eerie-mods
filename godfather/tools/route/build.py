@@ -71,6 +71,9 @@ F_FLAG, F_BARN, F_LASTD = 88, 92, 96            # flag clip, bars attached, last
 F_S, F_OX, F_OZ = 100, 104, 108                 # this map's world -> map scale and offsets
 F_FX, F_FZ, F_FOK = 112, 116, 120               # flag spot the route was last made for
 F_PPX, F_PPZ = 124, 128                         # player spot: where unused bars are put
+F_IDX = 132                                     # the index the map script last asked GetHudMarker for
+IMAX = 147              # most map icons the game drew by itself in one open (blip_0..146); 221 froze (#205, #207)
+FIT_TRIES = 6           # times the corner tolerance is doubled to fit the route into the bars there are
 
 # node fields
 N_X, N_Y, N_Z, N_DIST, N_LEN, N_NB, N_NEXT = 0, 4, 8, 12, 16, 32, 40
@@ -103,8 +106,10 @@ HOOKS = [
 # a type 10 marker (blip_10: the red square with the black X, which the game only
 # uses for the player's own flag in lvl_flag and in the legend); when it is
 # attached in lvl_mission, its matrix turns it into a bar along the piece and its
-# colour transform makes it solid purple. SEGMAX bars are always handed out (unused
-# ones sit at the player with a zero matrix), so the route can change while the
+# colour transform makes it solid purple. Bars are handed out until the map holds IMAX
+# icons (the most the game was seen drawing by itself; 221 froze it, #205/#207), at most
+# SEGMAX; unused ones sit at the player with a zero matrix. When the route has more pieces
+# than there are bars, its corners are dropped more loosely until it fits (pm_fit), so the route can change while the
 # map is open: the map only tells the game about its flag when it closes. A placed
 # flag pulses (the script's pulse sets its _xscale every frame through the clip
 # set-property call); on that call the route is solved again to the flag's spot
@@ -1193,6 +1198,8 @@ dl_out:
 ; GetHudMarker(i), in place of daddu s0,v0,zero (v0 = i; the slot ran lw a0,1864(s2))
 pm_idx:
   daddu s0,v0,zero
+  lui t0,{hi(ST)}
+  sw v0,{lo(ST) + F_IDX}(t0)
   bne v0,zero,pi_out
   nop
   addiu sp,sp,-144
@@ -1376,9 +1383,38 @@ pb_out:
 ; at its piece's middle, or at the player when the route has fewer pieces
 pm_none:
 {li("t0", ST)}
+  lw t2,{F_IDX}(t0)
+  sltiu t3,t2,{IMAX}         ; never more map icons than the game was seen drawing (#208)
+  beq t3,zero,pn_undef
   lw t1,{F_PK}(t0)
-  lw t2,{F_PN}(t0)
-  sltu t3,t1,t2              ; only the route's own pieces (110 always froze the map, #205)
+  bne t1,zero,pn_go
+  nop
+  ; first bar of this open: fit the route into the bars this map can take
+  addiu sp,sp,-48
+  sd ra,0(sp)
+  sd a0,8(sp)
+  sd a1,16(sp)
+  sd a2,24(sp)
+  sd a3,32(sp)
+  addiu a0,zero,{IMAX}
+  subu a0,a0,t2
+  sltiu t3,a0,{SEGMAX + 1}
+  bne t3,zero,pn_lim
+  nop
+  addiu a0,zero,{SEGMAX}
+pn_lim:
+  jal pm_fit
+  nop
+  ld ra,0(sp)
+  ld a0,8(sp)
+  ld a1,16(sp)
+  ld a2,24(sp)
+  ld a3,32(sp)
+  addiu sp,sp,48
+{li("t0", ST)}
+  lw t1,{F_PK}(t0)
+pn_go:
+  sltiu t3,t1,{SEGMAX}
   beq t3,zero,pn_undef
   addiu t2,t1,1
   sw t2,{F_PK}(t0)
@@ -1700,12 +1736,67 @@ pf_new:
   nop
   jal pm_build
   nop
+  lw a0,{F_BARN}(s7)
+  jal pm_fit
+  nop
   jal pm_allbars
   nop
 pf_out:
   ld ra,0(sp)
   jr ra
   addiu sp,sp,16
+
+; a0 = bars there are: while the route has more pieces, double the corner tolerance and
+; build again (at most FIT_TRIES times), then put the tolerance back. Keeps s-registers.
+pm_fit:
+  addiu sp,sp,-144
+  sd ra,0(sp)
+  sw a0,8(sp)
+  sq s1,16(sp)
+  sq s2,32(sp)
+  sq s3,48(sp)
+  sq s4,64(sp)
+  sq s5,80(sp)
+  sq s6,96(sp)
+  sq s7,112(sp)
+  lui t0,hi(pm_tol)
+  lw t1,lo(pm_tol)(t0)
+  sw t1,128(sp)
+  addiu t1,zero,{FIT_TRIES}
+  sw t1,132(sp)
+pft_k:
+{li("t0", ST)}
+  lw t1,{F_PN}(t0)
+  lw t2,8(sp)
+  slt t3,t2,t1
+  beq t3,zero,pft_done
+  nop
+  lw t1,132(sp)
+  beq t1,zero,pft_done
+  addiu t1,t1,-1
+  sw t1,132(sp)
+  lui t0,hi(pm_tol)
+  lwc1 $f0,lo(pm_tol)(t0)
+  add.s $f0,$f0,$f0
+  swc1 $f0,lo(pm_tol)(t0)
+  jal pm_build
+  nop
+  beq zero,zero,pft_k
+  nop
+pft_done:
+  lw t1,128(sp)
+  lui t0,hi(pm_tol)
+  sw t1,lo(pm_tol)(t0)
+  ld ra,0(sp)
+  lq s1,16(sp)
+  lq s2,32(sp)
+  lq s3,48(sp)
+  lq s4,64(sp)
+  lq s5,80(sp)
+  lq s6,96(sp)
+  lq s7,112(sp)
+  jr ra
+  addiu sp,sp,144
 
 ; solve the whole route to (f12, f13) at once (s4 = nodes, s5 = NODES, s7 = ST)
 pm_solve:
@@ -1824,7 +1915,7 @@ uvsolid:
 def build():
     assert DOTS + 16 * NM <= CL and CL + 128 <= VB and VB + 128 <= SCR and SCR + 16 * 128 <= NODES
     assert NODES + 48 * MAXN <= PL and PL + 16 * PLMAX <= SEG and SEG + 32 * SEGMAX <= BARS and BARS + 4 * SEGMAX <= AREA_END
-    assert F_PPZ + 4 <= 0x100
+    assert F_IDX + 4 <= 0x100
     code, labels = assemble(CODE, SRC)
     return code, labels
 
@@ -2126,14 +2217,17 @@ def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
         assert e.r[4] & 0xffffffff == 0x1234, "pm_attach must hand a0 back"
     # GetHudMarker past the real markers: bars at piece middles, the rest at the player
     clips = []
+    real = int(os.environ.get("GF_REAL", "60"))   # the map's real markers come first
+    want = min(SEGMAX, IMAX - real)
     for k in range(SEGMAX + 1):
         e.r[29] = sp
+        e.wr(ST + F_IDX, 4, real + k)
         got = []
         e.hooks[0x2CDF00] = lambda em: got.append((em.r[4] & 0xffff, struct.unpack("<f", struct.pack("<I", em.f[12]))[0], struct.unpack("<f", struct.pack("<I", em.f[13]))[0]))
         e.hooks[0x582FE0] = lambda em: got.append(None)
         e.call(labels["pm_none"], ())
         if got[0] is None:
-            assert k == n, "bars handed out: %d" % k
+            assert k == want and real + k <= IMAX, "bars handed out: %d" % k
             break
         t, x, z = got[0]
         assert t == TYPE_ROUTE
@@ -2176,7 +2270,8 @@ def test_pm(dump, out="pausemap_test.png", micro=False, flag=None):
         bars = matrices()
         shown = sum(1 for m in bars if any(m[:4]))
         print("flag", flag, "pieces", n2, "shown", shown)
-        assert n2 > 0 and shown == n2
+        assert n2 > 0 and shown == min(n2, len(clips)), (n2, shown)
+        assert n2 <= len(clips) or e.rd(ST + F_PN, 4) == n2, "the route was fitted to the bars"
         sg = segs()
         last = sg[-1]
         end = (last[0] + last[2] * last[4] / 2, last[1] + last[3] * last[4] / 2)
