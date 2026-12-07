@@ -8,7 +8,7 @@ def name(c):
     t=d[p+8:p+40]
     return t.split(b'\0')[0].decode('latin1','replace')
 out=[]
-for c in range(0x1000000,0x2000000,4):
+for c in range(0x650000,0x2000000,4):
     if w(c+4)!=0x5B9DD0: continue
     par=w(c+68)
     if not (0<par<0x2000000) or name(par)!='lvl_mission': continue
