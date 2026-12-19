@@ -4,6 +4,7 @@ Adds **Collection** to the pause menu in Harry Potter and the Philosopher's Ston
 
 ## What it shows
 
+- **Current Location:** the place you are in now, at the top.
 - **Area:** where it is.
 - **Beans:** Bertie Bott's beans still there, in their colour (yellow, blue, green, red).
 - **Frogs:** chocolate frogs still there.

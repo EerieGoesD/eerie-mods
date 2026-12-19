@@ -40,6 +40,27 @@ AREAS = [
     ('Mirror Chamber',     ['L4M3'], [], [], []),
 ]
 
+# Maps with nothing to collect, named for the Current Location line (from what each map holds and says)
+OTHER_MAPS = {
+    'L1M0': 'Credits', 'L1M6': "Malfoy's Challenge", 'L1M7': 'Story', 'L2M4': "Hagrid's Hut",
+    'L2M7': 'Quidditch Match', 'L2M8': 'Quidditch Match', 'L2M9': 'Quidditch Match',
+    'L3M4': 'Potions Class', 'L3M5': 'Quidditch Training', 'L4M5': "Fluffy's Room", 'L4M6': "Devil's Snare",
+    'L4M7': 'Flying Keys', 'L6M1': 'Diagon Alley', 'L6M2': 'Ollivanders', 'L6M3': 'Owl Shop',
+    'L6M4': 'Diagon Alley Shop', 'L6M6': 'Forbidden Forest', 'L7M2': 'Mine Carts', 'L7M3': 'Mine Carts',
+    'L7M4': 'Mine Carts', 'L9M1': 'Quidditch Match', 'L9M2': 'Quidditch Match', 'L9M3': 'Quidditch Match',
+    'L9M4': 'Quidditch Match', 'L9M5': 'Quidditch Match', 'L9M6': 'Quidditch Match',
+}
+
+def locations():
+    """{(level, map): name} for every level file on the disc."""
+    out = {}
+    for name, maps, *_ in AREAS:
+        for m in maps:
+            out[(int(m[1]), int(m[3]))] = name
+    for m, name in OTHER_MAPS.items():
+        out[(int(m[1]), int(m[3]))] = name
+    return out
+
 def load_allocs():
     a = json.load(open(os.path.join(HERE, '..', 'alloc_all.json')))
     a.update(json.load(open(os.path.join(HERE, '..', 'alloc_18.json'))))

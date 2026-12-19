@@ -6,7 +6,7 @@ import os, sys, struct
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from psxasm import assemble
-from areas import table
+from areas import table, locations
 
 OUT = os.path.join(HERE, '..', '..', 'Collection')
 BASE = 0x8007D800          # code and data: 0x8007D400-0x8007F134 is zero in every map and no game code points there
@@ -40,6 +40,9 @@ def game_z(s):
 ROWS = 8
 Y_TITLE = 0x36            # where the game draws "Paused"
 Y_HEAD = 0x4A
+Y_LOC = 0x1C            # Current Location, where the pause screen shows the card count
+LOC_LABEL = 'Current Location: '
+NAME_BUF = 0x80079148     # loaded level file name, "T1L<level>M<map 3 digits>"
 Y_ROW0 = 0x5C
 Y_ROW_STEP = 0x10
 Y_FOOT = Y_ROW0 + ROWS * Y_ROW_STEP + 4
@@ -79,6 +82,18 @@ def source(areas):
     for lab, s in (('S_AREA', 'Area'), ('S_BEANS', 'Beans'), ('S_FROGS', 'Frogs'), ('S_CARDS', 'Cards'),
                    ('S_PAGE', '{ } Page '), ('S_SLASH', '/'), ('S_BACK', '        [ Back'), ('S_DONE', done)):
         data += [lab + ':'] + ascii_z(s)
+    # Current Location: (key = level << 4 | map, name, x of the label so the whole line is centred)
+    names = {name: 'NAME_%d' % k for k, (name, _) in enumerate(areas)}
+    extra = sorted(set(locations().values()) - set(names))
+    for j, name in enumerate(extra):
+        names[name] = 'LNAME_%d' % j
+        data += ['LNAME_%d:' % j] + ascii_z(name)
+    data += ['LOCS:']
+    for (lv, mp), name in sorted(locations().items()):
+        data += ['.word %d' % (lv << 4 | mp), '.word ' + names[name],
+                 '.word %d' % ((512 - width(LOC_LABEL) - width(name)) // 2)]
+    data += ['.word -1']
+    data += ['S_LOC:'] + ascii_z(LOC_LABEL)
     data += ['T_COLL:'] + game_z('Collection')
     data += ['COLOURS:'] + ['.word 0x%06x' % c for c in COLOUR]
 
@@ -456,6 +471,45 @@ da_end:
   jr ra
   addiu sp, sp, 0x30
 
+; ----- "Current Location: <name>" for the loaded level file, centred at Y_LOC -----
+draw_loc:
+  addiu sp, sp, -0x20
+  sw ra, 0x18(sp)
+  sw s0, 0x10(sp)
+  lui t0, 0x8008
+  lbu t1, %(LVL_OFF)d(t0)
+  lbu t2, %(MAP_OFF)d(t0)
+  addiu t1, t1, -0x30
+  addiu t2, t2, -0x30
+  sll t1, t1, 4
+  or t1, t1, t2
+  la s0, LOCS
+dl_loop:
+  lw t3, 0(s0)
+  nop
+  bltz t3, dl_out
+  nop
+  beq t3, t1, dl_found
+  nop
+  j dl_loop
+  addiu s0, s0, 12
+dl_found:
+  la a0, S_LOC
+  lw a1, 8(s0)
+  li a2, %(Y_LOC)d
+  jal draw_str
+  li a3, %(GREY)d
+  lw a0, 4(s0)
+  move a1, v0
+  li a2, %(Y_LOC)d
+  jal draw_str
+  li a3, %(WHITE)d
+dl_out:
+  lw ra, 0x18(sp)
+  lw s0, 0x10(sp)
+  jr ra
+  addiu sp, sp, 0x20
+
 ; ----- the Collection screen, each frame while the cursor is 9 -----
 coll_main:
   addiu sp, sp, -0x30
@@ -524,6 +578,8 @@ cm_w1:
 cm_w2:
   sb s3, 0(t4)
   sw zero, -0x7214(t0)
+  jal draw_loc
+  nop
 ; header
   la a0, S_AREA
   li a1, %(X_NAME)d
@@ -627,7 +683,8 @@ cm_out:
   addiu sp, sp, 0x30
 
 CODE_END:
-''' % dict(globals(), **locals(), ROWS_SHIFT=ROWS.bit_length() - 1, ROWS_M1=ROWS - 1) + '\n'.join(data)
+''' % dict(globals(), **locals(), ROWS_SHIFT=ROWS.bit_length() - 1, ROWS_M1=ROWS - 1,
+                LVL_OFF=NAME_BUF + 3 - 0x80080000, MAP_OFF=NAME_BUF + 7 - 0x80080000) + '\n'.join(data)
 
 # game code changed (address, original word, new word or label to call/jump)
 def hooks(labels):
