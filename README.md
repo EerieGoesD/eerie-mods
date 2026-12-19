@@ -8,6 +8,7 @@ Mods for several games. Each game has its own folder, and each mod has its own R
 | --- | --- |
 | [Cuphead](cuphead) | No Flashing |
 | [The Godfather (PS2)](godfather) | Map Collectibles |
+| [Harry Potter and the Philosopher's Stone (PS1)](harry-potter-ps1) | Collection |
 | [Hinterland](hinterland) | Guided Play Overhaul |
 | [Melvor Idle](melvor-idle) | Synergy Guard, Skill Limit, Auto Equip, Time Warp, Shop Filter, Unlimited Bank, Bank Gear Filter, Fight Advisor, Gear Planner |
 | [Pokémon Red](pokemon-red) | Progress |

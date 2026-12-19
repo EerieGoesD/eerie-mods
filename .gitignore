@@ -8,3 +8,9 @@ godfather/tools/**/live.json
 godfather/tools/**/minimap_test.png
 godfather/tools/**/*.bin
 godfather/tools/**/pausemap_test.png
+harry-potter-ps1/tools/CAN.GAM
+harry-potter-ps1/tools/**/*.bin
+harry-potter-ps1/tools/**/*.WAD
+harry-potter-ps1/tools/**/*.png
+harry-potter-ps1/tools/**/*.pkl
+harry-potter-ps1/tools/**/__pycache__/
