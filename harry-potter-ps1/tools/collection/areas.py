@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 YELLOW, BLUE, GREEN, RED = 0, 1, 2, 3
 BEAN = {'Hub1Item': YELLOW, 'Hub2Item': BLUE, 'Hub3Item': GREEN, 'Hub4Item': RED}
 
-# (name on screen, maps whose placed beans and frogs it holds, cards, packets (colour, byte vars),
+# (name on screen, maps whose placed beans it holds, cards, packets (colour, byte vars),
 #  horklump nests (colour, [(byte var, beans)]))
 AREAS = [
     ('Castle Halls',       ['L1M1'], [1], [], []),
@@ -61,6 +61,15 @@ def locations():
         out[(int(m[1]), int(m[3]))] = name
     return out
 
+# Flag numbers are handed out in placement order when an area loads, so a thing that takes more or fewer numbers
+# at some points in the story moves every number after it. Found by loading every area in the test copy with
+# different saves (survey_state.py, survey_mapflags.py, bisect_own.py; check_shifts.py checks the rules):
+#   Hedwig's feathers (HedwigFeatherCounter) take one number each until their mission is done (story flag 1 set);
+#   the two StudentBoys in Flipendo Lesson take one number once their own first flag is set, more while it is clear.
+# alloc_all.json (the test copy's save: story flag 1 set) is the base. alloc_feathers.json has the user's save
+# (story flag 1 clear, Flipendo Lesson's own flags clear); survey_mapflags.json has the user's story flags with each
+# area's own flags all set (_1) or all clear (_0).
+
 def load_allocs():
     a = json.load(open(os.path.join(HERE, '..', 'alloc_all.json')))
     a.update(json.load(open(os.path.join(HERE, '..', 'alloc_18.json'))))
@@ -76,10 +85,70 @@ def runs(nums):
             out.append([n, 1])
     return [tuple(x) for x in out]
 
+def spans(log):
+    """{(x, z, strat): (number, how many numbers it took)}; None for the last one."""
+    return {(x, z, s): (f, log[i + 1][0] - f if i + 1 < len(log) else None) for i, (f, s, x, z) in enumerate(log)}
+
+def shift_rules(al):
+    """{map: [(T, inc, flag, value, moves)]}, sorted by T: walking the rules in order, every base number >= T is inc
+    higher when the save's flag has that value. With moves set, the flag is itself a base number of this area and
+    is moved by the rules before it first."""
+    feath = json.load(open(os.path.join(HERE, '..', 'alloc_feathers.json')))
+    mf = json.load(open(os.path.join(HERE, '..', 'survey_mapflags.json')))
+    out = {}
+    for m, base in al.items():
+        bnum = {(x, z, s): f for f, s, x, z in base}
+        bsp = spans(base)
+        rules = []
+        log = feath.get(m, [])
+        for i, (f, s, x, z) in enumerate(log):
+            if (x, z, s) in bnum:
+                continue
+            assert s == 'HedwigFeatherCounter', (m, s)
+            # one number each (the allocator hands out one per call and a feather calls it once)
+            nxt = [bnum[(xx, zz, ss)] for ff, ss, xx, zz in log[i + 1:] if (xx, zz, ss) in bnum]
+            if nxt:
+                rules.append((nxt[0], 1, 1, 0, 0))
+        if m + '_0' in mf:
+            clear, done = spans(mf[m + '_0']), spans(mf[m + '_1'])
+            for k, (f, sp) in bsp.items():
+                if k not in clear or clear[k][1] is None or clear[k][1] == done[k][1]:
+                    continue
+                assert k[2] == 'StudentBoy', (m, k)
+                c, d = clear[k][1], done[k][1]
+                if sp == d:
+                    rules.append((f + 1, c - d, f, 0, 1))
+                else:
+                    assert sp == c, (m, k)
+                    rules.append((f + 1, d - c, f, 1, 1))
+        if rules:
+            merged = {}
+            for t, inc, f, v, mv in rules:
+                merged[(t, f, v, mv)] = merged.get((t, f, v, mv), 0) + inc
+            rules = [(t, inc, f, v, mv) for (t, f, v, mv), inc in merged.items()]
+            rules.sort(key=lambda r: (r[0], -r[4]))
+            # a moved flag must not sit between another rule's T and its own T
+            for t, inc, f, v, mv in rules:
+                assert not mv or not any(f < t2 < t for t2, *_ in rules), (m, t)
+            out[m] = rules
+    return out
+
+def moved(n, rules, flag):
+    """The number base number n has in a save whose flags flag(k) gives (what flag_now in build.py works out)."""
+    acc = 0
+    for t, inc, f, v, mv in rules:
+        if t > n:
+            break
+        if flag(f + acc if mv else f) == v:
+            acc += inc
+    return n + acc
+
 def table():
-    """[(name, [(index, count, kind)])]. kind 0-3 bean flags of that colour, 4 frog flags, 5 cards (index = card
-    number), 8+c bean packets (byte vars, 5 beans each), 12+c horklump nest (one byte var, count = its beans)."""
+    """[(name, [(index, count, kind)], rules)]. kind 0-3 bean flags of that colour, 5 cards (index = card number),
+    8+c bean packets (byte vars, 5 beans each), 12+c horklump nest (one byte var, count = its beans).
+    Chocolate frogs are not listed (the user only collects beans and cards)."""
     al = load_allocs()
+    rules = shift_rules(al)
     used = set()
     out = []
     for name, maps, cards, packets, nests in AREAS:
@@ -87,35 +156,32 @@ def table():
         for m in maps:
             used.add(m)
             beans = {c: [] for c in range(4)}
-            frogs = []
             for flag, strat, x, z in al.get(m, []):
                 if strat in BEAN:
                     beans[BEAN[strat]].append(flag)
-                elif strat == 'ChocolateFrog':
-                    frogs.append(flag)
             for c in range(4):
                 items += [(f, n, c) for f, n in runs(beans[c])]
-            items += [(f, n, 4) for f, n in runs(frogs)]
         items += [(f, n, 5) for f, n in runs(cards)]
         for c, bvs in packets:
             items += [(b, n, 8 + c) for b, n in runs(bvs)]
         for c, lst in nests:
             items += [(b, n, 12 + c) for b, n in lst]
         if items:
-            out.append((name, items))
-    # every map with beans or frogs must be in some area
+            assert len(maps) == 1 or not any(m in rules for m in maps)
+            out.append((name, items, [r for m in maps for r in rules.get(m, [])]))
+    # every map with beans must be in some area
     for m, v in al.items():
-        if any(s in BEAN or s == 'ChocolateFrog' for _, s, _, _ in v):
+        if any(s in BEAN for _, s, _, _ in v):
             assert m in used, m
     return out
 
 if __name__ == '__main__':
     t = table()
     tot = [0] * 16
-    for name, items in t:
-        print('%-20s' % name, items)
+    for name, items, rl in t:
+        print('%-20s' % name, items, rl)
         for i, n, k in items:
             if k < 8: tot[k] += n
             elif k < 12: tot[k - 8] += 5 * n
             else: tot[k - 12] += n
-    print('yellow %d blue %d green %d red %d frogs %d cards %d' % tuple(tot[:6]))
+    print('yellow %d blue %d green %d red %d cards %d' % (*tot[:4], tot[5]))

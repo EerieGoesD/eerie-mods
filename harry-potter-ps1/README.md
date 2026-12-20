@@ -8,6 +8,6 @@ Each mod is a DuckStation patch file (`.cht`). It goes in DuckStation's `patches
 
 | Mod | Description |
 | --- | --- |
-| [Collection](Collection) | Adds Collection to the pause menu: every area with Bertie Bott's beans, chocolate frogs or wizard cards still to pick up. |
+| [Collection](Collection) | Adds Collection to the pause menu: every room with Bertie Bott's beans or wizard cards still to pick up, under its area, and the room you are in. |
 
 The scripts that made the patches are in [tools](tools).

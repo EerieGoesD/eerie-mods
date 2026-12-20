@@ -1,21 +1,21 @@
 # Collection
 
-Adds **Collection** to the pause menu in Harry Potter and the Philosopher's Stone. It lists every area that still has something for you to pick up.
+Adds **Collection** to the pause menu in Harry Potter and the Philosopher's Stone. It lists every room that still has something for you to pick up, under its area.
 
 ## What it shows
 
-- **Current Location:** the place you are in now, at the top.
-- **Area:** where it is.
-- **Beans:** Bertie Bott's beans still there, in their colour (yellow, blue, green, red).
-- **Frogs:** chocolate frogs still there.
-- **Cards:** the numbers of the Famous Witches and Wizards cards not yet found there.
+- **Current Location:** the room you are in now, at the top.
+- **Area and room:** each area's name in grey, with its rooms under it (Great Foyer, Snape's Corridor, Hidden Room, ...). Only rooms with something left are listed.
+- **Beans:** how many Bertie Bott's beans are still in that room, in their colour (yellow, blue, green, red, as on the pause screen). Once a colour's count on the pause screen is full, that colour is no longer listed.
+- **Cards:** how many Famous Witches and Wizards cards are still in that room.
+- **Total Left:** how many beans the pause screen still needs, and how many cards are left in the whole game.
 
-Areas with nothing left are not listed. Once everything is picked up it says "Everything collected!".
+Once everything is picked up it says "Everything collected!".
 
 ## Controls
 
 - Pause with Start, go down to **Collection** and press Cross.
-- Left and Right turn the pages (8 areas a page).
+- Left and Right turn the pages.
 - Triangle, Circle or Cross goes back to the pause menu.
 
 The patch reads your progress from the game, so existing saves work.
